@@ -34,7 +34,7 @@ jobs:
         with:
           dependency-identifiers: 'MechJeb2 Harmony2'
 
-      # Builds GameData/MechJebRTBridge/Plugins/MechJebRTBridge.dll and GameData/MechJebRTBridge/MechJebRTBridge.version.
+      # Builds GameData/LightLagMechJeb/Plugins/LightLagMechJeb.dll and GameData/LightLagMechJeb/LightLagMechJeb.version.
       - uses: KSPModdingLibs/KSPBuildTools/.github/actions/compile@1.1.1
 
       # Stage GameData/ plus the license and readme, so the release job can extract the
@@ -47,7 +47,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MechJebRTBridge-build
+          name: LightLagMechJeb-build
           path: ${{ runner.temp }}/build
           if-no-files-found: error
           retention-days: 7
@@ -61,6 +61,6 @@ jobs:
       # The whole package comes from the build artifact; the checkout has no GameData/.
       package-dir: package
       include: GameData LICENSE README.md
-      build-artifact: MechJebRTBridge-build
+      build-artifact: LightLagMechJeb-build
       publish: ${{ startsWith(github.ref, 'refs/tags/v') }}
     secrets: inherit

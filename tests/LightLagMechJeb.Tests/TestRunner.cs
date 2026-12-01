@@ -4,13 +4,13 @@ using System.Collections.Generic;
 using KSP.UI.Screens;
 using UnityEngine;
 
-namespace MechJebRTBridge.Tests
+namespace LightLagMechJeb.Tests
 {
     /// <summary>
     /// Flight-scene test runner: a toolbar button opens a window that runs <see cref="Tests.All"/>
     /// against the active vessel and shows pass/fail/skip per test. Every result also goes to
-    /// KSP.log as <c>[MJ-RT Test] PASS|FAIL|SKIP name — detail</c>, ending with a
-    /// <c>[MJ-RT Test] SUMMARY</c> line.
+    /// KSP.log as <c>[LightLagMechJeb Test] PASS|FAIL|SKIP name — detail</c>, ending with a
+    /// <c>[LightLagMechJeb Test] SUMMARY</c> line.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     public class TestRunner : MonoBehaviour
@@ -50,7 +50,7 @@ namespace MechJebRTBridge.Tests
             if (_button != null) ApplicationLauncher.Instance?.RemoveModApplication(_button);
             if (_driver.Running)
             {
-                Debug.LogWarning("[MJ-RT Test] scene changed mid-run; restoring RT delay and autopilot stubs");
+                Debug.LogWarning("[LightLagMechJeb Test] scene changed mid-run; restoring the extra delay, the test blackout and autopilot stubs");
                 _driver.Stop();
             }
             _ctx?.RestoreSync();
@@ -92,14 +92,14 @@ namespace MechJebRTBridge.Tests
 
         private IEnumerator Run(IList<Result> selection)
         {
-            Debug.Log($"[MJ-RT Test] RUN {selection.Count} test(s)");
+            Debug.Log($"[LightLagMechJeb Test] RUN {selection.Count} test(s)");
             _header = "Setting up…";
             var setup = new Guarded(_ctx.Setup());
             yield return setup;
             if (setup.Error != null)
             {
                 _header = "Setup failed: " + setup.Error.Message;
-                Debug.LogError("[MJ-RT Test] SETUP FAILED — " + setup.Error.Message);
+                Debug.LogError("[LightLagMechJeb Test] SETUP FAILED — " + setup.Error.Message);
                 yield return new Guarded(_ctx.Teardown());
                 _ctx.StopLogCapture();
                 yield break;
@@ -125,14 +125,14 @@ namespace MechJebRTBridge.Tests
                     default:
                         r.Status = Status.Fail; r.Detail = "exception: " + body.Error; fail++; break;
                 }
-                Debug.Log($"[MJ-RT Test] {r.Status.ToString().ToUpperInvariant()} {r.Test.Name}" +
+                Debug.Log($"[LightLagMechJeb Test] {r.Status.ToString().ToUpperInvariant()} {r.Test.Name}" +
                           (string.IsNullOrEmpty(r.Detail) ? "" : " — " + r.Detail));
 
                 var cleanup = new Guarded(_ctx.Cleanup());
                 yield return cleanup;
                 if (cleanup.Error != null)
                 {
-                    Debug.LogError("[MJ-RT Test] cleanup failed, stopping the run: " + cleanup.Error);
+                    Debug.LogError("[LightLagMechJeb Test] cleanup failed, stopping the run: " + cleanup.Error);
                     _header = "Cleanup failed: " + cleanup.Error.Message;
                     break;
                 }
@@ -142,7 +142,7 @@ namespace MechJebRTBridge.Tests
             _ctx.StopLogCapture();
             string summary = $"{pass} passed, {fail} failed, {skip} skipped" + (_stopRequested ? " (stopped)" : "");
             if (!_header.StartsWith("Cleanup failed")) _header = summary;
-            Debug.Log("[MJ-RT Test] SUMMARY " + summary);
+            Debug.Log("[LightLagMechJeb Test] SUMMARY " + summary);
         }
 
         // ---- UI ------------------------------------------------------------
@@ -151,7 +151,7 @@ namespace MechJebRTBridge.Tests
         {
             if (!_show) return;
             GUI.skin = HighLogic.Skin;
-            _rect = GUILayout.Window(GetInstanceID(), _rect, DrawWindow, "MechJebRTBridge tests");
+            _rect = GUILayout.Window(GetInstanceID(), _rect, DrawWindow, "LightLagMechJeb tests");
         }
 
         private void DrawWindow(int id)

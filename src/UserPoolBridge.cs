@@ -4,7 +4,7 @@ using HarmonyLib;
 using MuMech;
 using UnityEngine;
 
-namespace MechJebRTBridge
+namespace LightLagMechJeb
 {
     /// <summary>
     /// Generic seam: delays engaging/disengaging MechJeb autopilots that are switched on through
@@ -26,7 +26,7 @@ namespace MechJebRTBridge
     /// step or inside stop methods that BridgeAddon wraps in Bypass.
     ///
     /// MechJeb 2.15.x windows re-issue Add/Remove from OnGUI every frame until Enabled changes, so
-    /// an identical command still in the delay queue is swallowed rather than queued again.
+    /// an identical command still in LightLag's queue is swallowed rather than queued again.
     ///
     /// Patched from <see cref="BridgeAddon"/>:
     ///   - AddPrefix    → prefix on UserPool.Add(object)
@@ -73,8 +73,8 @@ namespace MechJebRTBridge
 
         private static readonly Dictionary<string, Pending> _pending = new Dictionary<string, Pending>();
 
-        // (module, action) pairs with a command in the delay queue; see the 2.15.x OnGUI note above.
-        // A command the delay mod drops without running it (e.g. cancelled in the queue window) stops
+        // (module, action) pairs with a command in LightLag's queue; see the 2.15.x OnGUI note above.
+        // A command LightLag drops without running it (e.g. cancelled in the queue window) stops
         // counting, so the next click goes out again.
         private static readonly InFlightSet<(ComputerModule, PoolAction)> _inFlight =
             new InFlightSet<(ComputerModule, PoolAction)>(token => _pending.Remove(token));
@@ -134,7 +134,7 @@ namespace MechJebRTBridge
                     {
                         _lastRefusal[key] = Time.unscaledTime;
                         BridgeCore.Message($"{label}: {verb} — no connection, command not sent");
-                        Debug.Log($"[MJ-RT Bridge] No connection (delay={delay}); {label} {verb} not sent.");
+                        Debug.Log($"[LightLagMechJeb] No connection (delay={delay}); {label} {verb} not sent.");
                     }
                     return false;
                 }
@@ -142,12 +142,12 @@ namespace MechJebRTBridge
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Module = module, User = user, Action = action };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(vessel.id, token, module, user, action, label, verb)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, module, user, action, label, verb)))
                 {
                     _inFlight.Add(key, vessel.id, token);
                     if (delay >= 0.1)
                         BridgeCore.Message($"{label}: {verb} queued · signal delay {delay:F1}s");
-                    Debug.Log($"[MJ-RT Bridge] SCHED {label} {verb} delay={delay:F2}s token={BridgeCore.Short(token)}");
+                    Debug.Log($"[LightLagMechJeb] SCHED {label} {verb} delay={delay:F2}s token={BridgeCore.Short(token)}");
                     return false;
                 }
 
@@ -156,24 +156,24 @@ namespace MechJebRTBridge
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] UserPool intercept error, running locally: " + e);
+                Debug.LogError("[LightLagMechJeb] UserPool intercept error, running locally: " + e);
                 return true;
             }
         }
 
-        // ---- arrival callback (the delay mod calls it by reflection) -------
+        // ---- arrival callback (LightLag calls it by reflection) ------------
 
-        public static bool RtPop(ConfigNode data)
+        public static void Run(ConfigNode data)
         {
             try
             {
-                string token = BridgeCore.GetValueDeep(data, "Token");
+                string token = data?.GetValue("Token");
 
                 ComputerModule module = null;
                 object user = null;
                 PoolAction action;
-                string moduleType = BridgeCore.GetValueDeep(data, "UPModule");
-                string userType   = BridgeCore.GetValueDeep(data, "UPUser");
+                string moduleType = data?.GetValue("UPModule");
+                string userType   = data?.GetValue("UPUser");
 
                 _inFlight.Remove(token);
                 if (token != null && _pending.TryGetValue(token, out Pending p))
@@ -188,11 +188,11 @@ namespace MechJebRTBridge
                 }
                 else
                 {
-                    string actionStr = BridgeCore.GetValueDeep(data, "UPAction");
+                    string actionStr = data?.GetValue("UPAction");
                     if (actionStr == null || moduleType == null)
                     {
-                        Debug.LogWarning($"[MJ-RT Bridge] UserPool EXEC ?? token={BridgeCore.Short(token)} — no fallback data; skipping");
-                        return false;
+                        Debug.LogWarning($"[LightLagMechJeb] UserPool EXEC ?? token={BridgeCore.Short(token)} — no fallback data; skipping");
+                        return;
                     }
                     action = (PoolAction)Enum.Parse(typeof(PoolAction), actionStr);
                 }
@@ -208,8 +208,8 @@ namespace MechJebRTBridge
 
                 if (module == null || (action != PoolAction.Clear && user == null))
                 {
-                    Debug.LogWarning($"[MJ-RT Bridge] UserPool EXEC ?? {moduleType} {action} token={BridgeCore.Short(token)} — module/user not found on active vessel; skipping");
-                    return false;
+                    Debug.LogWarning($"[LightLagMechJeb] UserPool EXEC ?? {moduleType} {action} token={BridgeCore.Short(token)} — module/user not found on active vessel; skipping");
+                    return;
                 }
 
                 BridgeCore.Bypass = true;
@@ -224,28 +224,25 @@ namespace MechJebRTBridge
                 }
                 finally { BridgeCore.Bypass = false; }
 
-                Debug.Log($"[MJ-RT Bridge] EXEC {module.GetType().Name} {action} token={BridgeCore.Short(token)}" +
+                Debug.Log($"[LightLagMechJeb] EXEC {module.GetType().Name} {action} token={BridgeCore.Short(token)}" +
                           $" enabled={module.Enabled} | {BridgeCore.StateAtExec()}");
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] UserPoolBridge.RtPop error: " + e);
+                Debug.LogError("[LightLagMechJeb] UserPoolBridge.Run error: " + e);
             }
-            return false;
         }
 
         // ---- helpers -------------------------------------------------------
 
-        private static ConfigNode BuildCommandNode(Guid vesselId, string token, ComputerModule module,
+        private static ConfigNode BuildCommandNode(string token, ComputerModule module,
                                                    object user, PoolAction action, string label, string verb)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
-                vesselId, token, $"MechJeb ({label})",
-                popType:     typeof(UserPoolBridge),
-                popMethod:   nameof(RtPop),
-                queueLabel:  $"{label} → {verb}",
-                activeLabel: $"{label}: {verb}",
-                shortLabel:  label);
+                token, $"MechJeb ({label})",
+                runType:    typeof(UserPoolBridge),
+                runMethod:  nameof(Run),
+                queueLabel: $"{label} → {verb}");
             // Persisted payload: enough to resolve module and user by type name after a reload.
             node.AddValue("UPModule", module.GetType().Name);
             node.AddValue("UPUser",   user?.GetType().Name ?? "");

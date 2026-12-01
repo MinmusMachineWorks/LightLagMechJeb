@@ -3,7 +3,7 @@ using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 
-namespace MechJebRTBridge
+namespace LightLagMechJeb
 {
     /// <summary>
     /// One-time bootstrap. Patches each MechJeb seam independently so that one failing
@@ -12,20 +12,17 @@ namespace MechJebRTBridge
     [KSPAddon(KSPAddon.Startup.Instantly, once: true)]
     public class BridgeAddon : MonoBehaviour
     {
-        private const string HarmonyId = "com.mechjebrtbridge";
+        private const string HarmonyId = "com.lightlagmechjeb";
 
         public void Start()
         {
             var harmony = new Harmony(HarmonyId);
 
-            // SmartASS: delay Engage; track committed mode each frame; capture attitude for
-            // sanctioned-pilot hold during signal blackout.
+            // SmartASS: delay Engage; track the committed mode each frame for the button highlight.
             Patch(harmony, "MuMech.MechJebModuleSmartASS:Engage",
                   prefix:  H(typeof(SmartAssBridge),  nameof(SmartAssBridge.EngagePrefix)));
             Patch(harmony, "MuMech.MechJebCore:FixedUpdate",
                   postfix: H(typeof(SmartAssBridge),  nameof(SmartAssBridge.TrackPostfix)));
-            Patch(harmony, "MuMech.MechJebModuleAttitudeController:Drive",
-                  postfix: H(typeof(SmartAssBridge),  nameof(SmartAssBridge.CaptureAttitudePostfix)));
 
             // Node executor: delay activation only. Abort() is intentionally not patched —
             // MechJeb calls it internally when nodes are consumed or deleted, and those
@@ -56,14 +53,10 @@ namespace MechJebRTBridge
             Patch(harmony, "MuMech.MechJebModuleSmartASS:OnLoad",
                   prefix: bypassPrefix, finalizer: bypassFinalizer);
 
-            // RemoteTech's delayed action group. MechJeb KSPActions (SmartASS modes, land
-            // somewhere, PANIC, …) bound to an action group fire from inside this Pop, after RT
-            // has already applied the signal delay. Without the bypass the bridge would queue
-            // them a second time (2× delay). Only with RemoteTech installed; LightLag's queue
-            // says when it runs a command instead (BridgeCore.IsPlayerCommand).
-            if (AccessTools.TypeByName("RemoteTech.FlightComputer.Commands.ActionGroupCommand") != null)
-                Patch(harmony, "RemoteTech.FlightComputer.Commands.ActionGroupCommand:Pop",
-                      prefix: bypassPrefix, finalizer: bypassFinalizer);
+            // MechJeb KSPActions (SmartASS modes, land somewhere, PANIC, …) bound to an action
+            // group fire when LightLag runs the delayed action group. LightLag says so while it
+            // runs a queued command (LightLagLink.RunningCommand), so BridgeCore.IsPlayerCommand
+            // doesn't queue them a second time; no patch is needed here.
 
             // Generic seam: autopilots engaged/disengaged via their Users pool (UserPoolBridge
             // allowlist: Rendezvous, Docking, Ascent). Declared-method lookup with exact parameters,
@@ -96,7 +89,7 @@ namespace MechJebRTBridge
                      })
                 Patch(harmony, stop, prefix: bypassPrefix, finalizer: bypassFinalizer);
 
-            Debug.Log($"[MJ-RT Bridge] Initialised; delay backend {DelayBackend.Current?.Name ?? "none"}.");
+            Debug.Log($"[LightLagMechJeb] Initialised; LightLag {(LightLagLink.Available ? "found" : "not found")}.");
         }
 
         private static HarmonyMethod H(Type t, string methodName) =>
@@ -109,7 +102,7 @@ namespace MechJebRTBridge
             try { method = AccessTools.Method(target); }
             catch (Exception e)
             {
-                Debug.LogError($"[MJ-RT Bridge] failed to resolve {target} (skipped): {e.Message}");
+                Debug.LogError($"[LightLagMechJeb] failed to resolve {target} (skipped): {e.Message}");
                 return;
             }
             Patch(harmony, method, target, prefix, postfix, finalizer);
@@ -122,15 +115,15 @@ namespace MechJebRTBridge
             {
                 if (method == null)
                 {
-                    Debug.LogWarning($"[MJ-RT Bridge] patch target not found (skipped): {target}");
+                    Debug.LogWarning($"[LightLagMechJeb] patch target not found (skipped): {target}");
                     return;
                 }
                 harmony.Patch(method, prefix: prefix, postfix: postfix, finalizer: finalizer);
-                Debug.Log($"[MJ-RT Bridge] patched {target}");
+                Debug.Log($"[LightLagMechJeb] patched {target}");
             }
             catch (Exception e)
             {
-                Debug.LogError($"[MJ-RT Bridge] failed to patch {target} (skipped): {e.Message}");
+                Debug.LogError($"[LightLagMechJeb] failed to patch {target} (skipped): {e.Message}");
             }
         }
     }

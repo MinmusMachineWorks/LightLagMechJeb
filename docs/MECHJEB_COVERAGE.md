@@ -1,7 +1,7 @@
-# MechJeb ⇄ RemoteTech coverage matrix
+# LightLagMechJeb coverage matrix
 
 This is the master list of **every MechJeb feature that does something to the vessel that a
-player would otherwise do by hand**. It records which of those hand actions RemoteTech delays, and
+player would otherwise do by hand**. It records which of those hand actions LightLag delays, and
 whether the bridge delays the MechJeb command that automates them. It is the source of truth for
 coverage. `COMMAND_DELAY_PLAN.md` holds the design and patterns. This file holds the inventory.
 Keep it current (see `AGENTS.md`, Rule #1).
@@ -9,27 +9,22 @@ Keep it current (see `AGENTS.md`, Rule #1).
 Sources:
 - MechJeb2 `dev` @ `ef540816` (`dev-2.16.0.0-2118`, the new `MechJeb2.UI` KodeWindow UI).
 - MechJeb2 `2.15.4.0` tag (what the Testing instance runs, old IMGUI windows).
-- RemoteTech `develop` @ `003ce96`. The game runs release 1.9.12, which has the same
-  command/delay surface.
+- LightLag (`../LightLag`), whose own `docs/COVERAGE.md` is the full list of what it delays.
 
 Line numbers are against `dev` unless marked *2.15.4*.
-
-The matrix is written against RemoteTech. With LightLag as the delay mod (`src/Backends/`), the
-seams are the same; LightLag delays the same kinds of hand action (steering and throttle,
-staging, action groups, SAS, part menus; see LightLag's `docs/COVERAGE.md`).
 
 ---
 
 ## 1. The rule this table applies
 
-RemoteTech delays a player's hand action on a vessel without local control. MechJeb lets the
+LightLag delays a player's hand action on a vessel without local control. MechJeb lets the
 player skip that action: one click makes MechJeb do it **directly, via the vessel API, bypassing
-RemoteTech's input hooks**, so it lands instantly. The bridge's job is to make the **click** (the
+LightLag's input hooks**, so it lands instantly. The bridge's job is to make the **click** (the
 command to MechJeb) cross the link with the same delay. The automation that follows runs on board,
 in real time.
 
 So for every row, two questions:
-1. **Would RT delay this if done by hand?** If not, the MechJeb equivalent needs no delay either
+1. **Would LightLag delay this if done by hand?** If not, the MechJeb equivalent needs no delay either
    (category C).
 2. **Which MechJeb entry point does the player trigger?** That entry point is the seam to delay,
    *not* the low-level vessel call MechJeb makes later (that's on-board automation).
@@ -39,37 +34,32 @@ Status legend:
 - ⬜ not yet delayed (gap)
 - ⚠️ needs design before it can be delayed
 - 🐞 delayed when it shouldn't be (bug)
-- — not applicable (RT doesn't delay it by hand, so MechJeb shouldn't either)
+- — not applicable (LightLag doesn't delay it by hand, so MechJeb shouldn't either)
 
 ---
 
-## 2. What RemoteTech delays when done by hand
+## 2. What LightLag delays when done by hand
 
-| Hand action | RT mechanism (src/RemoteTech/…) |
+Summary of LightLag's `docs/COVERAGE.md` (the full list, with hooks and status):
+
+| Hand action | LightLag mechanism |
 |---|---|
-| Pitch / yaw / roll / translate / throttle / wheel input | `FlightComputer.OnFlyByWirePre` → `Enqueue(FlightCtrlState)`. Every frame's input is queued with `TimeStamp += Delay` and replayed later (`FlightComputer.cs:456`, `PopFlightCtrl`) |
-| Staging (space bar) | `STAGING` control lock + key → `ActionGroupCommand(Stage)` → `StageManager.ActivateNextStage()` on pop (`RTCore.cs:291`, `ActionGroupCommand.cs:18`) |
-| SAS / RCS toggle, SAS hold | `SAS`/`RCS` locks + key → `ActionGroupCommand(SAS/RCS)` (`RTCore.cs:292-293, 306-317`) |
-| Gear, brakes, lights, abort, custom AG 1–10 | `GROUPS_ALL` lock + key → `ActionGroupCommand`. The on-screen gear/brakes/light/abort buttons are rewired too (`UI/FlightUIPatcher.cs`) |
-| Axis groups (KSP 1.4+) | `AxisGroupCommand` (`RTCore.cs:182`) |
-| Stock SAS mode buttons (prograde, …) | Navball autopilot buttons rewired → `StockAutopilotCommand` (`FlightComputer.cs:242`) |
-| Part right-click events / fields (extend panel, deploy chute, toggle engine, set limiter, …) | PAW wrapped → `EventCommand` / `PartActionCommand` (`UIPartActionMenuPatcher.cs`, `ModuleSPU.cs:353, 405`) |
-| RT flight-computer programs (attitude, burn, maneuver exec, rover drive, PID, hibernate) | Queued directly by the RT UI fragments |
-| **Not delayed by RT:** time warp, maneuver node create/edit, target selection*, map/camera/UI | — |
+| Pitch / yaw / roll / translate / throttle / wheel / trim input | `FlyByWireDelay`: `vessel.ctrlState` is replayed one delay later, first in `OnPreAutopilotUpdate` |
+| Staging (stage key) | `CommandHooks` prefix on `StageManager.ActivateNextStage` → `StageCommand` |
+| SAS / RCS toggles, gear, brakes, lights, abort, custom AG 1–10 (keys and on-screen buttons) | `CommandHooks` prefix on `ActionGroupList.ToggleGroup` / `SetGroup` → `ActionGroupCommand` |
+| Stock SAS mode buttons on the navball | `CommandHooks` prefix on `VesselAutopilot.SetMode` → `SasModeCommand` |
+| Part right-click buttons and controls | `PartMenuHooks` → `PartEventCommand` / `PartFieldCommand` |
+| Buttons in listed mod windows | `LIGHTLAG_WINDOW` rules → `MethodCommand` |
+| **Not delayed:** time warp, maneuver node create/edit, target selection, map/camera/UI | — |
 
-\* RT queues a `TargetCommand` when the target changes, but it only feeds RT's *own* flight
-computer (`f.DelayedTarget`). It doesn't stop KSP's target from changing instantly.
+LightLag's hooks act only inside the player's entry points (`PlayerInput`), so the same calls made
+by KSP or by MechJeb on board aren't delayed. A delayed action group ends up calling
+`ToggleGroup`, which fires **every** `KSPAction` bound to that group, including MechJeb's own
+actions (§5.2).
 
-A delayed action group ends up calling `Vessel.ActionGroups.ToggleGroup`, which fires **every**
-`KSPAction` bound to that group, including MechJeb's own actions (§5.2).
-
-**Raw flight input (WASD/QE/IJKL/HN, Shift/Ctrl/Z/X throttle, wheel keys) is delayed but never
-shown in the RT queue window.** Each physics frame, `OnFlyByWirePre` copies the whole
-`FlightCtrlState` into a private `_flightCtrlQueue` and replays the frame from `Delay` seconds ago.
-The queue window only lists `ICommand`s. So a key held for 2 s acts 2 s long, one delay later. The
-navball throttle gauge moves at once (it shows the local input), but the engines follow the delayed
-value. While a MechJeb attitude program is active, MechJeb yields an axis to "user input" only when
-the *delayed* input on that axis is non-zero (`AttitudeController.Drive`, *2.15.4* `:394-424`), so
+Autopilots on `OnFlyByWire` (MechJeb's attitude control) run after `FlyByWireDelay`, so they see
+the *delayed* stick input. While a MechJeb attitude program is active, MechJeb yields an axis to
+"user input" only when that input is non-zero (`AttitudeController.Drive`, *2.15.4* `:394-424`), so
 stick input still takes over, but late.
 
 ---
@@ -81,8 +71,8 @@ stick input still takes over, but late.
 | MechJeb feature | Replaces by hand | Player command (seam) | Status |
 |---|---|---|---|
 | SmartASS (all modes, incl. EXECUTE / advanced / surface angles) | Steering / stock SAS modes | `MechJebModuleSmartASS.Engage(bool)` (`:190`) | ✅ |
-| SmartASS via part action / action group (`Orbit Prograde`, … `Deactivate SmartACS`) | Steering | `MechJebCore.On*Action` → `EngageSmartASSOrbitalControl` → `Engage` (`MechJebCore.cs:110-132`) | ✅ delayed once, by RT's action group (§5.2) |
-| Attitude hold during signal loss | (RT neutralises controls) | Bridge sanctioned pilot (`SmartAssBridge.CaptureAttitudePostfix`) | ✅ attitude only |
+| SmartASS via part action / action group (`Orbit Prograde`, … `Deactivate SmartACS`) | Steering | `MechJebCore.On*Action` → `EngageSmartASSOrbitalControl` → `Engage` (`MechJebCore.cs:110-132`) | ✅ delayed once, by LightLag's action group (§5.2) |
+| Attitude hold during signal loss | (LightLag leaves autopilot output alone) | Nothing needed: the hold keeps flying | — |
 | Attitude Adjustment (PID / tuning) | — (settings) | field edits | — |
 | Spinup controller | Roll input | Started only by the PSG autopilot (`AssertStart` `:81`), never directly by the player | — (internal) |
 
@@ -111,7 +101,7 @@ stick input still takes over, but late.
 |---|---|---|---|
 | Execute next node / all nodes (Maneuver Planner, Node Editor, Rendezvous Planner, toolbar menu) | Steering + throttle for the burn | `MechJebModuleNodeExecutor.ExecuteOneNode(obj)` (`:133`), `ExecuteAllNodes(obj)` (`:141`) | ✅ (player UI only; internal callers run locally, §5.1) |
 | Abort node execution | Throttle cut | `NodeExecutor.Abort()` (`:174`) | ⚠️ unpatched by design (MechJeb calls it internally) |
-| Create / edit / delete maneuver nodes (Planner, Node Editor, aerobrake nodes) | Node editing | `PlaceManeuverNode`, `RemoveSelf` | — (RT doesn't delay node editing) |
+| Create / edit / delete maneuver nodes (Planner, Node Editor, aerobrake nodes) | Node editing | `PlaceManeuverNode`, `RemoveSelf` | — (LightLag doesn't delay node editing) |
 | Node executor auto-warp | Time warp | `NodeUi.AutowarpToggle` | — |
 
 ### 3.5 Ascent
@@ -129,7 +119,7 @@ stick input still takes over, but late.
 
 | MechJeb feature | Replaces by hand | Player command (seam) | Status |
 |---|---|---|---|
-| Land at target / land somewhere | Steering, throttle, staging, chutes, gear | `MechJebModuleLandingAutopilot.LandAtPositionTarget(obj)` (`:181`), `LandUntargeted(obj)` (`:214`); part actions `Land somewhere` / `Land at KSC` (`MechJebCore.cs:134-138`) | ✅ UI; part actions delayed once, by RT's action group (§5.2) |
+| Land at target / land somewhere | Steering, throttle, staging, chutes, gear | `MechJebModuleLandingAutopilot.LandAtPositionTarget(obj)` (`:181`), `LandUntargeted(obj)` (`:214`); part actions `Land somewhere` / `Land at KSC` (`MechJebCore.cs:134-138`) | ✅ UI; part actions delayed once, by LightLag's action group (§5.2) |
 | Abort autoland | Throttle cut | `StopLanding()` (`:233`) | ⚠️ unpatched by design (called at touchdown) |
 | Landing target pick / coordinates / site | — | `Core.Target.*` | — |
 | Landing autopilot deploys chutes / stages / extends gear | PAW deploy, staging, gear AG | Internal (`LandingAutopilot.cs:477, 496`) | — (on-board automation) |
@@ -220,46 +210,42 @@ fix, without local control, the bridge prefix queued those calls with a full lig
 - The `controller is DisplayModule` idea was rejected. Translatron is a `DisplayModule` in 2.15.4,
   and `SmartASS.Engage` has no controller argument.
 
-### 5.2 Double delay through action groups (✅ fixed)
+### 5.2 Double delay through action groups (✅ handled)
 
 MechJeb's `KSPAction`s on `MechJebCore` (SmartASS modes, land somewhere / at KSC, PANIC,
-Translatron modes, Ascent AP toggle) can be bound to action groups. RT already delays the action
-group key (`ActionGroupCommand`). When it pops, `ToggleGroup` fires the MechJeb action →
-`Engage()` / `LandUntargeted()`. The bridge used to queue that **again**, for a 2× delay.
+Translatron modes, Ascent AP toggle) can be bound to action groups. LightLag already delays the
+action group key (`ActionGroupCommand`). When it runs, `ToggleGroup` fires the MechJeb action →
+`Engage()` / `LandUntargeted()`, which must not be queued **again**, for a 2× delay.
 
-**Fix:** `BridgeAddon` wraps `RemoteTech.FlightComputer.Commands.ActionGroupCommand.Pop` with the
-Bypass prefix/finalizer. RT pops in `Update`, not the physics step, so the §5.1 check alone didn't
-cover it. Anything MechJeb does inside that pop has already been delayed once and runs directly.
+LightLag runs queued commands in the physics step with `LightLagAPI.IsRunningCommand` true, and
+`IsPlayerCommand` treats both as on-board (§5.1), so anything MechJeb does inside that command
+has already been delayed once and runs directly.
 
 ### 5.3 kOS scripts got delayed (✅ fixed by §5.1)
 
 `MechJebKos` calls `Engage`, `ExecuteOneNode/AllNodes`, `Users.Add/Clear` directly. A kOS
 script runs on the vessel's own CPU, so its MechJeb calls are on-board and shouldn't be delayed
-(RT/kOS integration delays the *typed* commands already). kOS executes in `FixedUpdate`, so the
+(kOS's own connectivity handling covers the *typed* commands). kOS executes in `FixedUpdate`, so the
 §5.1 physics-step check leaves its calls undelayed. Checked in game with kOS on 2026-11-20.
 
-### 5.4 Cancelling in RT's queue left the bridge thinking the command was in flight (✅ fixed)
+### 5.4 Aborting in LightLag's queue left the bridge thinking the command was in flight (✅ fixed)
 
-RT's queue window "x" enqueues a `CancelCommand`, which removes the queued `ExternalAPICommand`.
-`ExternalAPICommand` doesn't override `CommandCanceled`, so the bridge gets no callback. RT also
-drops queued commands silently in other cases (plan doc §10). In-flight state was cleared only in
-`RtPop`, so after a cancel:
-- **UserPool seam (Rendezvous / Docking):** `_inFlight` kept `(module, action)`, so every later
-  click on that button was swallowed as "already on its way", with no message, until KSP
-  restarted.
-- **SmartASS:** `_inFlight` kept its count, so `TrackPostfix` stopped tracking the mode that
-  SmartASS instance actually held.
-- **Node Executor / Landing:** only a `_pending` entry leaked.
-
-A cancel arrives first only when RT's manual extra delay is set: `CancelCommand` ignores extra
-delay, so it can overtake a queued command.
+LightLag's queue panel Abort sends a cancel that removes the queued `ExternalCommand` when it
+reaches the vessel, without calling the bridge, and a command can leave the queue without running
+in other ways (plan doc §10). If in-flight state were cleared only in `Run`, then after an abort:
+- **UserPool seam (Rendezvous / Docking):** `_inFlight` would keep `(module, action)`, so every
+  later click on that button would be swallowed as "already on its way", with no message, until
+  KSP restarted.
+- **SmartASS:** `_inFlight` would keep its count, so `TrackPostfix` would stop tracking the mode
+  that SmartASS instance actually held.
+- **Node Executor / Landing:** only a `_pending` entry would leak.
 
 **Fix** (`BridgeCore.InFlightSet<T>`, `BridgeCore.IsQueued`): each in-flight entry records its
-vessel and token. `Has()` checks the entry against the flight computer's live queue, and forgets
-an entry RT no longer holds, along with its `_pending` stash. It logs `no longer in the RT queue`.
-If RT's internals can't be read, `IsQueued` errs towards "still queued", which is the old
-behaviour. Tested by the harness's two "RT cancel" tests. Node Executor / Landing still leak a
-`_pending` entry per dropped command, which is harmless.
+vessel and token. `Has()` checks the entry with `LightLagAPI.IsQueued` (the id `QueueCommand`
+returned for the token), and forgets an entry LightLag no longer holds, along with its `_pending`
+stash. It logs `no longer in LightLag's queue (aborted or dropped)`. Tested by the harness's two
+cancel tests. Node Executor / Landing still leak a `_pending` entry per dropped command, which is
+harmless.
 
 ### 5.5 SmartASS highlight tracking stopped while its window was closed (✅ fixed)
 

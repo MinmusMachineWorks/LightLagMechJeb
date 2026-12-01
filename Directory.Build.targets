@@ -4,7 +4,7 @@
     KSPBuildTools already copies the DLL to $(KSPBT_ModRoot)/$(KSPBT_ModPluginFolder)/
     (the repo's GameData — what the release workflow packages).
     This target handles the second copy: the live KSP install for local dev, into
-    GameData/<AssemblyName>/Plugins (MechJebRTBridge for the mod, MechJebRTBridge.Tests for
+    GameData/<AssemblyName>/Plugins (LightLagMechJeb for the mod, LightLagMechJeb.Tests for
     the test harness).
     Skipped in CI where KSPBT_GameRoot is the fake /tmp/ksp instance (no need to re-deploy there).
   -->

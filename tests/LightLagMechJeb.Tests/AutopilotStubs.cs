@@ -4,7 +4,7 @@ using System.Reflection;
 using HarmonyLib;
 using UnityEngine;
 
-namespace MechJebRTBridge.Tests
+namespace LightLagMechJeb.Tests
 {
     /// <summary>
     /// Test double for the autopilots the tests engage (and the controllers they drive). While <see cref="Active"/>, the per-frame
@@ -15,7 +15,7 @@ namespace MechJebRTBridge.Tests
     /// </summary>
     internal static class AutopilotStubs
     {
-        private const string HarmonyId = "com.mechjebrtbridge.tests";
+        private const string HarmonyId = "com.lightlagmechjeb.tests";
 
         // By type name (a module matches if it or a base class has one of these names), because
         // the ascent classes differ between MechJeb versions. The staging and thrust controllers
@@ -68,7 +68,7 @@ namespace MechJebRTBridge.Tests
                     m = AccessTools.DeclaredMethod(m.DeclaringType, name, args) ?? m;
                     if (!done.Add(m)) continue;
                     try { harmony.Patch(m, prefix: prefix); }
-                    catch (Exception e) { Debug.LogError($"[MJ-RT Test] stub patch failed for {m.DeclaringType?.Name}.{name}: {e.Message}"); }
+                    catch (Exception e) { Debug.LogError($"[LightLagMechJeb Test] stub patch failed for {m.DeclaringType?.Name}.{name}: {e.Message}"); }
                 }
             }
         }

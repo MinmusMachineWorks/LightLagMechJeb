@@ -3,12 +3,12 @@ using System.Collections.Generic;
 using MuMech;
 using UnityEngine;
 
-namespace MechJebRTBridge
+namespace LightLagMechJeb
 {
     /// <summary>
     /// Shared plumbing for all command-delay seams. Each seam (SmartAssBridge, LandingBridge,
-    /// etc.) is its own public static class (required by Harmony and by the delay mod's reflection),
-    /// but calls into here for everything that isn't seam-specific.
+    /// etc.) is its own public static class (required by Harmony, and by LightLag, which calls its
+    /// <c>Run</c> by reflection), but calls into here for everything that isn't seam-specific.
     /// </summary>
     internal static class BridgeCore
     {
@@ -33,27 +33,27 @@ namespace MechJebRTBridge
         // than checking the `controller` argument, which is a DisplayModule for Translatron in
         // 2.15.4 and doesn't exist on SmartASS.Engage.
         //
-        // A command the delay mod runs on board (an action group bound to a MechJeb action) also
-        // isn't the player's: LightLag runs them in the physics step and says so
-        // (DelayBackend.RunningCommand); RemoteTech's ActionGroupCommand.Pop is wrapped in Bypass.
+        // A command LightLag runs on board (an action group bound to a MechJeb action) also isn't
+        // the player's: LightLag runs them in the physics step and says so
+        // (LightLagLink.RunningCommand).
         internal static bool IsPlayerCommand(string what)
         {
             if (Bypass) return false;
-            if (DelayBackend.Current?.RunningCommand ?? false)
+            if (LightLagLink.RunningCommand)
             {
-                Debug.Log($"[MJ-RT Bridge] {what}: run by {DelayBackend.Current.Name}'s queue, not delayed");
+                Debug.Log($"[LightLagMechJeb] {what}: run by LightLag's queue, not delayed");
                 return false;
             }
             if (Time.inFixedTimeStep)
             {
-                Debug.Log($"[MJ-RT Bridge] {what}: internal call (physics step), not delayed");
+                Debug.Log($"[LightLagMechJeb] {what}: internal call (physics step), not delayed");
                 return false;
             }
             return true;
         }
 
         // Harmony prefix/finalizer pair that sets Bypass for the duration of a wrapped method
-        // (restoring the previous value, so it nests safely inside RtPop's own Bypass).
+        // (restoring the previous value, so it nests safely inside a seam's Run, which sets Bypass too).
         internal static void BypassPrefix(out bool __state)
         {
             __state = Bypass;
@@ -66,39 +66,35 @@ namespace MechJebRTBridge
             return __exception;
         }
 
-        // ---- delay helpers (through DelayBackend.Current) ---------------------
+        // ---- delay helpers (through LightLagLink) -----------------------------
 
-        // True when delay is a real, finite, sane value (the delay mod has a route and will
-        // accept the command). Infinity/NaN/absurd values mean no connection.
+        // True when delay is a real, finite, sane value (LightLag has a route and will accept the
+        // command). Infinity/NaN/absurd values mean no connection.
         internal static bool IsConnected(double delay) =>
             !double.IsNaN(delay) && !double.IsInfinity(delay) && delay >= 0.0 && delay < 1.0e6;
 
         internal static double SafeDelay(Guid id)
         {
-            try { return DelayBackend.Current?.Delay(id) ?? 0.0; }
+            try { return LightLagLink.Delay(id); }
             catch { return double.PositiveInfinity; }
         }
 
-        // True when this command should be delayed: a delay mod is installed and delays commands
-        // to this vessel (RemoteTech: enabled and no local control; LightLag: LightLagAPI.Applies).
-        // Callers still need to check IsConnected(SafeDelay(...)) before queuing, because no
-        // connection is a different condition (command refused, not just delayed).
-        internal static bool NeedsDelay(Vessel vessel)
-        {
-            DelayBackend backend = DelayBackend.Current;
-            return backend != null && backend.NeedsDelay(vessel);
-        }
+        // True when this command should be delayed: LightLag is installed and delays commands to
+        // this vessel (LightLagAPI.Applies: delay on, no local control). Callers still need to
+        // check IsConnected(SafeDelay(...)) before queuing, because no connection is a different
+        // condition (command refused, not just delayed).
+        internal static bool NeedsDelay(Vessel vessel) => LightLagLink.Applies(vessel);
 
-        /// <summary>Queues a seam's command with the delay mod; false if it refused.</summary>
+        /// <summary>Queues a seam's command with LightLag; false if it refused.</summary>
         internal static bool Queue(Guid vesselId, string token, ConfigNode node) =>
-            DelayBackend.Current?.Queue(vesselId, token, node) ?? false;
+            LightLagLink.Queue(vesselId, token, node);
 
         /// <summary>
-        /// True if the delay mod still holds the command with this token. The delay mod can drop
-        /// one without telling the bridge (see InFlightSet). Errs towards true when it can't tell.
+        /// True if LightLag still holds the command with this token. LightLag can drop one without
+        /// telling the seam (its Abort; see InFlightSet).
         /// </summary>
         internal static bool IsQueued(Guid vesselId, string token) =>
-            DelayBackend.Current?.IsQueued(vesselId, token) ?? false;
+            LightLagLink.IsQueued(vesselId, token);
 
         // ---- module resolution ---------------------------------------------
         // Each seam caches the MechJeb module instance in its Pending object. After a
@@ -122,22 +118,19 @@ namespace MechJebRTBridge
         }
 
         // ---- ConfigNode builder --------------------------------------------
-        // Constructs the standard MJRT command node header. Each seam calls this and then
-        // appends its own payload values (the params needed to reconstruct after a reload).
-        internal static ConfigNode BuildBaseNode(
-            Guid vesselId, string token,
-            string executor, Type popType, string popMethod,
-            string queueLabel, string activeLabel, string shortLabel)
+        // The command node LightLagAPI.QueueCommand takes: LightLag calls
+        // ReflectionType.ReflectionPopMethod(ConfigNode) with a copy of it when it runs, and shows
+        // QueueLabel in its flight computer (Executor if there's none). Each seam calls this and
+        // then appends its own payload values (the params needed to reconstruct after a reload).
+        // LightLag saves the node with the vessel, so it survives a reload.
+        internal static ConfigNode BuildBaseNode(string token, string executor, Type runType, string runMethod, string queueLabel)
         {
-            var node = new ConfigNode("MJRT");
-            node.AddValue("GUIDString",            vesselId.ToString());
-            node.AddValue("Executor",              executor);
-            node.AddValue("ReflectionType",        popType.AssemblyQualifiedName);
-            node.AddValue("ReflectionPopMethod",   popMethod);
-            node.AddValue("QueueLabel",            queueLabel);
-            node.AddValue("ActiveLabel",           activeLabel);
-            node.AddValue("ShortLabel",            shortLabel);
-            node.AddValue("Token",                 token);
+            var node = new ConfigNode("LIGHTLAG_MECHJEB");
+            node.AddValue("Executor",            executor);
+            node.AddValue("ReflectionType",      runType.AssemblyQualifiedName);
+            node.AddValue("ReflectionPopMethod", runMethod);
+            node.AddValue("QueueLabel",          queueLabel);
+            node.AddValue("Token",               token);
             return node;
         }
 
@@ -146,23 +139,7 @@ namespace MechJebRTBridge
         internal static void Message(string msg)
         {
             try { ScreenMessages.PostScreenMessage(msg, 4f, ScreenMessageStyle.UPPER_CENTER); }
-            catch (Exception e) { Debug.LogError("[MJ-RT Bridge] Message failed: " + e); }
-        }
-
-        // ---- ConfigNode utilities ------------------------------------------
-        // RemoteTech wraps our node under an ExternalData/MJRT subnode before handing it
-        // back (LightLag hands back the node itself), so search one level deep rather than
-        // assuming the key is at the root.
-        internal static string GetValueDeep(ConfigNode node, string key)
-        {
-            if (node == null) return null;
-            if (node.HasValue(key)) return node.GetValue(key);
-            foreach (ConfigNode child in node.GetNodes())
-            {
-                string v = GetValueDeep(child, key);
-                if (v != null) return v;
-            }
-            return null;
+            catch (Exception e) { Debug.LogError("[LightLagMechJeb] Message failed: " + e); }
         }
 
         // ---- debug helpers -------------------------------------------------
@@ -186,16 +163,15 @@ namespace MechJebRTBridge
     }
 
     /// <summary>
-    /// Commands a seam has put in the delay queue and not yet seen arrive, grouped by key (a module
+    /// Commands a seam has put in LightLag's queue and not yet seen arrive, grouped by key (a module
     /// instance, or a module + action). Used to freeze the SmartASS highlight while a command is
     /// travelling and to de-duplicate the UserPool seam's per-frame re-clicks.
     ///
-    /// An entry ends when RtPop calls <see cref="Remove"/>, or when the delay mod no longer holds
-    /// the command. It can drop a queued command without calling the bridge: RemoteTech's queue
-    /// window cancel ("x"), a command coming due while the vessel is unpowered, hibernation, or
-    /// LightLag's Abort. So
-    /// <see cref="Has"/> checks each entry against the live queue (<see cref="BridgeCore.IsQueued"/>)
-    /// and forgets the ones the delay mod no longer has, calling <c>onDropped</c> with their tokens.
+    /// An entry ends when the seam's Run calls <see cref="Remove"/>, or when LightLag no longer
+    /// holds the command: it drops one without calling the seam when the player aborts it in the
+    /// flight computer. So <see cref="Has"/> checks each entry against the live queue
+    /// (<see cref="BridgeCore.IsQueued"/>) and forgets the ones LightLag no longer has, calling
+    /// <c>onDropped</c> with their tokens.
     /// </summary>
     internal sealed class InFlightSet<TKey>
     {
@@ -216,7 +192,7 @@ namespace MechJebRTBridge
             list.Add(new Entry { VesselId = vesselId, Token = token });
         }
 
-        /// <summary>The command arrived (RtPop). Matches by token, under whatever key it was added.</summary>
+        /// <summary>The command arrived (the seam's Run). Matches by token, under whatever key it was added.</summary>
         internal void Remove(string token)
         {
             if (token == null) return;
@@ -232,7 +208,7 @@ namespace MechJebRTBridge
             if (found) _dict.Remove(emptied);
         }
 
-        /// <summary>True if a command for <paramref name="key"/> is still in the delay mod's queue.</summary>
+        /// <summary>True if a command for <paramref name="key"/> is still in LightLag's queue.</summary>
         internal bool Has(TKey key)
         {
             if (!_dict.TryGetValue(key, out List<Entry> list)) return false;
@@ -241,8 +217,8 @@ namespace MechJebRTBridge
                 Entry e = list[i];
                 if (BridgeCore.IsQueued(e.VesselId, e.Token)) continue;
                 list.RemoveAt(i);
-                Debug.Log($"[MJ-RT Bridge] command token={BridgeCore.Short(e.Token)} is no longer in the {DelayBackend.Current?.Name} queue " +
-                          "(cancelled or dropped); forgetting it");
+                Debug.Log($"[LightLagMechJeb] command token={BridgeCore.Short(e.Token)} is no longer in LightLag's queue " +
+                          "(aborted or dropped); forgetting it");
                 _onDropped?.Invoke(e.Token);
             }
             if (list.Count > 0) return true;

@@ -5,7 +5,7 @@
 
   <PropertyGroup>
     <!-- Absolute path so it's correct regardless of where msbuild is invoked from. -->
-    <KSPBT_ModRoot>$(MSBuildThisFileDirectory)GameData/MechJebRTBridge/</KSPBT_ModRoot>
+    <KSPBT_ModRoot>$(MSBuildThisFileDirectory)GameData/LightLagMechJeb/</KSPBT_ModRoot>
     <KSPBT_ModPluginFolder>Plugins</KSPBT_ModPluginFolder>
     <!-- CI uses setup-ckan + install-dependencies actions explicitly; locally mods are pre-installed. -->
     <KSPBT_InstallCKANDependencies>false</KSPBT_InstallCKANDependencies>

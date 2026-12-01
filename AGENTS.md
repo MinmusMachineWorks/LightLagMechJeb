@@ -4,24 +4,24 @@ Instructions for AI coding agents (and humans) working in this repo.
 
 ## What this project is
 
-**MechJebRTBridge** is a standalone KSP 1.12 compatibility mod. It makes **MechJeb2** obey
-signal delay from **RemoteTech** or **LightLag**, whichever is installed. Normally, clicking a MechJeb button on a probe that's light-minutes
-away takes effect instantly, which defeats the point of signal delay. The bridge intercepts each
-MechJeb *command* (engage SmartASS, execute node, land, …) and routes it through the delay mod's
-command queue, so it only takes effect after the signal delay. The program that command
+**LightLagMechJeb** is a standalone KSP 1.12 compatibility mod. It makes **MechJeb2** obey
+signal delay from **LightLag** (the user's own delay mod). Normally, clicking a MechJeb button on a
+probe that's light-minutes away takes effect instantly, which defeats the point of signal delay.
+The mod intercepts each MechJeb *command* (engage SmartASS, execute node, land, …) and routes it
+through LightLag's command queue, so it only takes effect after the signal delay. The program that command
 starts (the attitude hold, the burn, the descent) then runs locally on the vessel in real time,
 as if MechJeb were an on-board computer.
 
-Neither MechJeb2 nor the delay mods are modified. Interception is done with Harmony prefixes, and
-the delay through `DelayBackend` (`src/Backends/`): RemoteTech's public `RemoteTech.API` or
-LightLag's `LightLagAPI`, both reached by reflection, so neither is a build reference.
+Neither MechJeb2 nor LightLag is modified. Interception is done with Harmony prefixes, and the
+delay through `LightLagLink` (`src/LightLagLink.cs`), which reaches LightLag's public
+`LightLagAPI` by reflection, so LightLag isn't a build reference.
 
 Read these before changing anything:
 - `README.md` — user-facing overview, build, install, limitations.
 - `docs/COMMAND_DELAY_PLAN.md` — design principles, the reference pattern for adding a seam,
   open design questions, and gotchas.
 - `docs/MECHJEB_COVERAGE.md` — **the coverage matrix**. Every MechJeb feature, the hand action it
-  replaces, whether RemoteTech delays that action, the seam, and its status (✅/⬜/⚠️/🐞).
+  replaces, whether LightLag delays that action, the seam, and its status (✅/⬜/⚠️/🐞).
 
 ## Rule #1: keep the docs in sync with the code
 
@@ -36,11 +36,11 @@ now stands. Before you report a task as done, check this list:
 | Change what's persisted in a command `ConfigNode` | The persistence notes in the README "Known limitations" and plan doc §8 |
 | Fix or introduce a limitation | README "Known limitations" |
 | Resolve an open design question (signal-loss policy, cancellation delay, …) | Plan doc §8 (mark it decided, say what was chosen) and §9 rollout order |
-| Learn a non-obvious gotcha (MechJeb/RT internals, reflection quirks, load order) | Plan doc §10 |
+| Learn a non-obvious gotcha (MechJeb/LightLag internals, reflection quirks, load order) | Plan doc §10 |
 | Change build, dependencies, target framework, CI, or install layout | README "Building"/"Install" and the "Build & test" section below |
-| Update the MechJeb/RT checkouts, or find a new MechJeb feature or caller | `docs/MECHJEB_COVERAGE.md` (source commits at the top, new rows, line refs, §5 bugs, §6 version notes) |
-| Add or change a seam, a patch target, or a bridge `Debug.Log` format the tests match | `tests/MechJebRTBridge.Tests/Tests.cs` (`PatchTargets`, a click test and an on-board test per seam, log strings) and the table in `tests/README.md` |
-| Bump supported KSP / MechJeb / RemoteTech versions | `MechJebRTBridge.csproj` `KSPVersionFile` metadata and README |
+| Update the MechJeb checkout or LightLag, or find a new MechJeb feature or caller | `docs/MECHJEB_COVERAGE.md` (source commits at the top, new rows, line refs, §5 bugs, §6 version notes) |
+| Add or change a seam, a patch target, or a bridge `Debug.Log` format the tests match | `tests/LightLagMechJeb.Tests/Tests.cs` (`PatchTargets`, a click test and an on-board test per seam, log strings) and the table in `tests/README.md` |
+| Bump supported KSP / MechJeb / LightLag API versions | `LightLagMechJeb.csproj` `KSPVersionFile` metadata and README |
 
 Also:
 - **Line references** in the docs (`:190` etc.) drift. When you touch a seam, re-verify its
@@ -53,26 +53,24 @@ Also:
 
 ```
 src/BridgeAddon.cs          bootstrap: applies every Harmony patch, each isolated in try/catch
-src/BridgeCore.cs           shared plumbing: Bypass guard, delay helpers (through DelayBackend),
+src/BridgeCore.cs           shared plumbing: Bypass guard, delay helpers (through LightLagLink),
                             module resolution, command-node builder, queue check, InFlightSet<T>
-src/Backends/               DelayBackend (picks the installed mod), RemoteTechBackend, LightLagBackend
-src/SmartAssBridge.cs       seam: SmartASS Engage + UI highlight hold + sanctioned-pilot hold
+src/LightLagLink.cs         LightLag's API by reflection: availability, delay, queue, token → command id
+src/SmartAssBridge.cs       seam: SmartASS Engage + UI highlight hold
 src/NodeExecutorBridge.cs   seam: ExecuteOneNode / ExecuteAllNodes
 src/LandingBridge.cs        seam: LandAtPositionTarget / LandUntargeted
 src/UserPoolBridge.cs       generic seam: UserPool.Add/Remove/Clear for allowlisted autopilots (Rendezvous, Docking, Ascent)
 docs/COMMAND_DELAY_PLAN.md  design + patterns + roadmap
-docs/MECHJEB_COVERAGE.md    coverage matrix: every MechJeb feature vs. RT delay, with status
-GameData/MechJebRTBridge/   packaging root (Plugins/ and .version are build outputs, gitignored)
-tests/MechJebRTBridge.Tests/  dev-only in-game test harness (separate plugin, never shipped);
+docs/MECHJEB_COVERAGE.md    coverage matrix: every MechJeb feature vs. LightLag delay, with status
+GameData/LightLagMechJeb/   packaging root (Plugins/ and .version are build outputs, gitignored)
+tests/LightLagMechJeb.Tests/  dev-only in-game test harness (separate plugin, never shipped);
                             tests/README.md explains it
 ```
 
 Sibling checkouts (reference only, not modified by this repo):
 - `../MechJeb2` — MechJeb source (`dev`). Use it to find and verify the methods being patched.
-- `../RemoteTech` — RemoteTech source (`develop`). Note that the game runs the **released**
-  RemoteTech 1.9.x DLL, which may differ from `develop`.
 - `../LightLag` — LightLag, the user's own delay mod. Its public API is `LightLagAPI`
-  (`docs/DESIGN.md` §4 there); the LightLag backend depends on it.
+  (`docs/DESIGN.md` §4 there); `src/LightLagLink.cs` depends on it and checks its `ApiVersion`.
 
 ## Adding a seam
 
@@ -82,8 +80,8 @@ Follow plan doc §6 and copy the shape of an existing seam:
    outside the physics step needs a Bypass wrapper in `BridgeAddon` (see plan doc §10).
 2. Stash the intent by token **and** serialize enough into the command node to rebuild it after
    a reload.
-3. `public static bool RtPop(ConfigNode)` (it must be public: the delay mod calls it by reflection).
-   Queue with `BridgeCore.Queue`, never a delay mod's API directly.
+3. `public static void Run(ConfigNode)` (it must be public: LightLag calls it by reflection).
+   Queue with `BridgeCore.Queue`, never LightLag's API directly.
    Re-invoke the real method inside `Bypass = true` / `finally Bypass = false`, then return `false`.
 4. Register it in `BridgeAddon.Start()`.
 5. Add a click test and an on-board test to the harness (`tests/README.md`, "Adding a test").
@@ -91,17 +89,17 @@ Follow plan doc §6 and copy the shape of an existing seam:
 
 ## Build & test
 
-- Build: `dotnet build MechJebRTBridge.csproj -c Release` (Mono/dotnet on Linux).
+- Build: `dotnet build LightLagMechJeb.csproj -c Release` (Mono/dotnet on Linux).
 - Machine paths live in the gitignored `Directory.Build.props.user` (`KSPBT_GameRoot`,
   `KSPBT_ManagedPath`). The post-build target in `Directory.Build.targets` copies the DLL into
-  `$(KSPBT_GameRoot)/GameData/MechJebRTBridge/Plugins/`.
-- Tests run in game. `tests/MechJebRTBridge.Tests/` is a separate dev-only plugin (see
+  `$(KSPBT_GameRoot)/GameData/LightLagMechJeb/Plugins/`.
+- Tests run in game. `tests/LightLagMechJeb.Tests/` is a separate dev-only plugin (see
   `tests/README.md`). Build it with
-  `dotnet build tests/MechJebRTBridge.Tests/MechJebRTBridge.Tests.csproj -c Release`. It
-  deploys to `GameData/MechJebRTBridge.Tests/` and must never end up in `GameData/MechJebRTBridge/`
+  `dotnet build tests/LightLagMechJeb.Tests/LightLagMechJeb.Tests.csproj -c Release`. It
+  deploys to `GameData/LightLagMechJeb.Tests/` and must never end up in `GameData/LightLagMechJeb/`
   (its csproj overrides `KSPBT_ModRoot`, and the main csproj excludes `tests/**`). In flight,
-  run it from its toolbar button, then `grep "MJ-RT" KSP.log`. You get `[MJ-RT Test] PASS|FAIL|SKIP`
-  per test and a `SUMMARY` line, next to the bridge's own `patched …` / `SCHED …` / `EXEC …` lines.
+  run it from its toolbar button, then `grep "LightLagMechJeb" KSP.log`. You get `[LightLagMechJeb Test] PASS|FAIL|SKIP`
+  per test and a `SUMMARY` line, next to the mod's own `patched …` / `SCHED …` / `EXEC …` lines.
   CI doesn't build or run the harness.
 - What the harness can't cover (save/load mid-command, real clicks and real flight, action
   groups, kOS) is still checked by hand. `tests/README.md` lists it.
@@ -113,13 +111,13 @@ Follow plan doc §6 and copy the shape of an existing seam:
   needs a MechJeb `dev`-only API builds locally but fails CI. The `release` job calls the shared
   `MinmusMachineWorks/KSP-Mods-CKAN/.github/workflows/release-mod.yml`, which packages the zip,
   stamps the `.version` file from the tag, validates the `.ckan`, and on a tag creates the GitHub
-  release and publishes `MechJebRTBridge/MechJebRTBridge-X.Y.Z.ckan` (org secret `CKAN_META_TOKEN`).
+  release and publishes `LightLagMechJeb/LightLagMechJeb-X.Y.Z.ckan` (org secret `CKAN_META_TOKEN`).
   Fix packaging or publishing bugs there, not here.
 - CKAN metadata lives in `ckan/metadata.json`. The workflow adds `version`, `download`,
   `download_size`, `download_hash` and `release_date`. Change dependencies there **and** in the
   `install-dependencies` step of `release.yml`.
-- The release zip has `GameData/MechJebRTBridge/…`, `LICENSE` and `README.md` at its root. The
-  install stanza is `"find": "GameData/MechJebRTBridge"`; the shared workflow fails the build if a
+- The release zip has `GameData/LightLagMechJeb/…`, `LICENSE` and `README.md` at its root. The
+  install stanza is `"find": "GameData/LightLagMechJeb"`; the shared workflow fails the build if a
   `find` target isn't in the zip.
 - The build job runs on `ubuntu-24.04`, not `ubuntu-latest`. `setup-ckan` installs CKAN's
   `.deb`, which depends on `mono-runtime`, and that isn't installable on ubuntu-26.04.

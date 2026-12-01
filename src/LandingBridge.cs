@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using MuMech;
 using UnityEngine;
 
-namespace MechJebRTBridge
+namespace LightLagMechJeb
 {
     /// <summary>
-    /// Route MechJeb's landing autopilot commands through the signal-delay queue (RemoteTech or LightLag, see <see cref="DelayBackend"/>).
+    /// Route MechJeb's landing autopilot commands through LightLag's command queue (see <see cref="LightLagLink"/>).
     ///
     /// Patched from <see cref="BridgeAddon"/>:
     ///   - LandAtPositionTargetPrefix → prefix on MechJebModuleLandingAutopilot.LandAtPositionTarget
@@ -53,18 +53,18 @@ namespace MechJebRTBridge
                 if (!BridgeCore.IsConnected(delay))
                 {
                     BridgeCore.Message($"Landing AP: {ModeLabel(mode)} — no connection, command not sent");
-                    Debug.Log($"[MJ-RT Bridge] No connection (delay={delay}); Landing '{mode}' not sent.");
+                    Debug.Log($"[LightLagMechJeb] No connection (delay={delay}); Landing '{mode}' not sent.");
                     return false;
                 }
 
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Instance = instance, Mode = mode };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(vessel.id, token, mode)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, mode)))
                 {
                     if (delay >= 0.1)
                         BridgeCore.Message($"Landing AP: {ModeLabel(mode)} queued · signal delay {delay:F1}s");
-                    Debug.Log($"[MJ-RT Bridge] SCHED Landing {mode} delay={delay:F2}s token={BridgeCore.Short(token)}");
+                    Debug.Log($"[LightLagMechJeb] SCHED Landing {mode} delay={delay:F2}s token={BridgeCore.Short(token)}");
                     return false;
                 }
 
@@ -73,19 +73,19 @@ namespace MechJebRTBridge
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] Landing OnLand error, running locally: " + e);
+                Debug.LogError("[LightLagMechJeb] Landing OnLand error, running locally: " + e);
                 return true;
             }
         }
 
-        // ---- arrival callback (the delay mod calls it by reflection) -------
+        // ---- arrival callback (LightLag calls it by reflection) ------------
 
-        public static bool RtPop(ConfigNode data)
+        public static void Run(ConfigNode data)
         {
             try
             {
-                string token   = BridgeCore.GetValueDeep(data, "Token");
-                string modeStr = BridgeCore.GetValueDeep(data, "LAMode");
+                string token   = data?.GetValue("Token");
+                string modeStr = data?.GetValue("LAMode");
 
                 MechJebModuleLandingAutopilot landing;
                 LandMode mode;
@@ -96,14 +96,14 @@ namespace MechJebRTBridge
                     mode    = p.Mode;
                     landing = BridgeCore.ResolveModule(p.Instance, out string reason);
                     if (reason != null && landing != null)
-                        Debug.Log($"[MJ-RT Bridge] Landing EXEC using fresh instance ({reason}) mode={mode} token={BridgeCore.Short(token)}");
+                        Debug.Log($"[LightLagMechJeb] Landing EXEC using fresh instance ({reason}) mode={mode} token={BridgeCore.Short(token)}");
                 }
                 else
                 {
                     if (modeStr == null)
                     {
-                        Debug.LogWarning($"[MJ-RT Bridge] Landing EXEC ?? token={BridgeCore.Short(token)} — no fallback data; skipping");
-                        return false;
+                        Debug.LogWarning($"[LightLagMechJeb] Landing EXEC ?? token={BridgeCore.Short(token)} — no fallback data; skipping");
+                        return;
                     }
                     mode    = (LandMode)Enum.Parse(typeof(LandMode), modeStr);
                     landing = BridgeCore.ResolveModule<MechJebModuleLandingAutopilot>(null, out _);
@@ -111,8 +111,8 @@ namespace MechJebRTBridge
 
                 if (landing == null)
                 {
-                    Debug.LogWarning($"[MJ-RT Bridge] Landing EXEC ?? {mode} token={BridgeCore.Short(token)} — no LandingAutopilot on active vessel; skipping");
-                    return false;
+                    Debug.LogWarning($"[LightLagMechJeb] Landing EXEC ?? {mode} token={BridgeCore.Short(token)} — no LandingAutopilot on active vessel; skipping");
+                    return;
                 }
 
                 BridgeCore.Bypass = true;
@@ -130,26 +130,23 @@ namespace MechJebRTBridge
                 }
                 finally { BridgeCore.Bypass = false; }
 
-                Debug.Log($"[MJ-RT Bridge] Landing EXEC {mode} token={BridgeCore.Short(token)} | {BridgeCore.StateAtExec()}");
+                Debug.Log($"[LightLagMechJeb] Landing EXEC {mode} token={BridgeCore.Short(token)} | {BridgeCore.StateAtExec()}");
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] LandingBridge.RtPop error: " + e);
+                Debug.LogError("[LightLagMechJeb] LandingBridge.Run error: " + e);
             }
-            return false;
         }
 
         // ---- helpers -------------------------------------------------------
 
-        private static ConfigNode BuildCommandNode(Guid vesselId, string token, LandMode mode)
+        private static ConfigNode BuildCommandNode(string token, LandMode mode)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
-                vesselId, token, Executor,
-                popType:     typeof(LandingBridge),
-                popMethod:   nameof(RtPop),
-                queueLabel:  $"Landing → {ModeLabel(mode)}",
-                activeLabel: $"Landing: {ModeLabel(mode)}",
-                shortLabel:  "Landing");
+                token, Executor,
+                runType:    typeof(LandingBridge),
+                runMethod:  nameof(Run),
+                queueLabel: $"Landing → {ModeLabel(mode)}");
             node.AddValue("LAMode", mode.ToString());
             return node;
         }

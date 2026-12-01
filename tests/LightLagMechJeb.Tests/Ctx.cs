@@ -6,16 +6,15 @@ using HarmonyLib;
 using MuMech;
 using UnityEngine;
 
-namespace MechJebRTBridge.Tests
+namespace LightLagMechJeb.Tests
 {
     /// <summary>
     /// Shared fixture and helpers for one test run on the active vessel.
     ///
     /// Delay: the vessel's real signal delay is usually milliseconds (LKO), too short to tell a
-    /// delayed command from an instant one. Setup raises the delay mod's manual extra delay
-    /// (RemoteTech's "Delay (+ signal)" field, LightLag's flight computer extra delay) so every
-    /// queued command takes about <see cref="TestDelay"/> seconds. Teardown restores it. The
-    /// delay mod is RemoteTech or LightLag (<see cref="DelayMod"/>).
+    /// delayed command from an instant one. Setup raises LightLag's extra delay (the flight
+    /// computer's) so every queued command takes about <see cref="TestDelay"/> seconds. Teardown
+    /// restores it. LightLag is driven through <see cref="LightLagMod"/>.
     /// </summary>
     internal sealed class Ctx
     {
@@ -23,7 +22,7 @@ namespace MechJebRTBridge.Tests
 
         internal Vessel Vessel;
         internal MechJebCore Core;
-        internal DelayMod Mod;
+        internal LightLagMod Mod;
         internal string Note; // optional detail shown next to a passing test
 
         private double _savedTotalDelay;
@@ -40,7 +39,7 @@ namespace MechJebRTBridge.Tests
 
         private void OnLog(string msg, string stack, LogType type)
         {
-            if (msg != null && msg.Contains("[MJ-RT Bridge]")) _log.Add(msg);
+            if (msg != null && msg.Contains("[LightLagMechJeb]")) _log.Add(msg);
         }
 
         /// <summary>Position in the captured log; pass to <see cref="Count"/>.</summary>
@@ -51,7 +50,7 @@ namespace MechJebRTBridge.Tests
             _log.Skip(mark).Count(l => l.Contains(text));
 
         internal string LogSince(int mark) =>
-            string.Join(" | ", _log.Skip(mark).Select(l => l.Replace("[MJ-RT Bridge] ", "")).ToArray());
+            string.Join(" | ", _log.Skip(mark).Select(l => l.Replace("[LightLagMechJeb] ", "")).ToArray());
 
         // ---- assertions ----------------------------------------------------
 
@@ -111,9 +110,9 @@ namespace MechJebRTBridge.Tests
             Check(took >= TestDelay - 0.5, $"{what} arrived after {took:F2}s; expected ≈{TestDelay:F0}s (signal delay)");
         }
 
-        // ---- the delay mod ------------------------------------------------
+        // ---- LightLag -------------------------------------------------------
 
-        /// <summary>Bridge commands currently in the delay mod's queue.</summary>
+        /// <summary>LightLagMechJeb's commands currently in LightLag's queue.</summary>
         internal List<object> Queued() => Mod.Queued(Vessel);
 
         internal int QueuedCount => Queued().Count;
@@ -127,18 +126,16 @@ namespace MechJebRTBridge.Tests
 
         internal IEnumerator SetBlackout(bool on)
         {
-            if (Mod.NoBlackout != null) Skip(Mod.NoBlackout);
             Mod.SetBlackout(Vessel, on);
             _blackout = on;
-            // The delay mod recomputes the network periodically, not instantly.
+            // On: takes effect at once (a patched IsConnected). Off: the real link, which may
+            // need a CommNet rebuild to show again.
             float end = Time.unscaledTime + 15f;
             while (Mod.Connected(Vessel) == on)
             {
                 if (Time.unscaledTime > end)
-                {
-                    if (on) Skip($"{Mod.Name} didn't drop the link under radio blackout within 15s");
-                    throw new TestFailure("link didn't come back within 15s after lifting radio blackout");
-                }
+                    throw new TestFailure(on ? "LightLag still reports a connection under the test blackout"
+                                             : "link didn't come back within 15s after lifting the test blackout");
                 yield return null;
             }
         }
@@ -197,8 +194,8 @@ namespace MechJebRTBridge.Tests
 
         internal IEnumerator Setup()
         {
-            Mod = DelayMod.Find();
-            Check(Mod != null, "neither RemoteTech nor LightLag is installed");
+            Mod = LightLagMod.Find();
+            Check(Mod != null, "LightLag isn't installed");
             Vessel = FlightGlobals.ActiveVessel;
             Check(Vessel != null, "no active vessel");
             Check(Vessel.situation == Vessel.Situations.ORBITING,
@@ -208,7 +205,7 @@ namespace MechJebRTBridge.Tests
             string notReady = Mod.NotReady(Vessel);
             Check(notReady == null, notReady);
             Check(TimeWarp.CurrentRate <= 1f, "stop time warp first");
-            Check(QueuedCount == 0, $"bridge commands are already in the {Mod.Name} queue; let them finish first");
+            Check(QueuedCount == 0, $"LightLagMechJeb commands are already in LightLag's queue; let them finish first");
             Check(Mod.Delay(Vessel) < TestDelay,
                   $"signal delay is already ≥ {TestDelay}s; the tests assume a short real delay. Use a probe near Kerbin");
 
@@ -252,7 +249,7 @@ namespace MechJebRTBridge.Tests
             while (QueuedCount > 0 && Time.unscaledTime < end) yield return null;
             foreach (object c in Queued())
             {
-                Debug.LogWarning($"[MJ-RT Test] cleanup: removing a stuck bridge command from the {Mod.Name} queue: " + Mod.Label(c));
+                Debug.LogWarning($"[LightLagMechJeb Test] cleanup: removing a stuck command from LightLag's queue: " + Mod.Label(c));
                 Mod.Remove(Vessel, c);
             }
 

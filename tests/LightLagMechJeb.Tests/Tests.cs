@@ -5,10 +5,10 @@ using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using MuMech;
-using static MechJebRTBridge.Tests.Ctx;
+using static LightLagMechJeb.Tests.Ctx;
 using Target = MuMech.MechJebModuleSmartASS.Target;
 
-namespace MechJebRTBridge.Tests
+namespace LightLagMechJeb.Tests
 {
     internal sealed class TestCase
     {
@@ -56,7 +56,7 @@ namespace MechJebRTBridge.Tests
 
         // ---- patches -----------------------------------------------------------
 
-        private const string BridgeHarmonyId = "com.mechjebrtbridge";
+        private const string BridgeHarmonyId = "com.lightlagmechjeb";
 
         // Mirrors BridgeAddon.Start(). Optional targets only exist in some MechJeb versions; if
         // one exists in the loaded version it must be patched.
@@ -64,14 +64,12 @@ namespace MechJebRTBridge.Tests
         {
             ("MuMech.MechJebModuleSmartASS:Engage", false),
             ("MuMech.MechJebCore:FixedUpdate", false),
-            ("MuMech.MechJebModuleAttitudeController:Drive", false),
             ("MuMech.MechJebModuleNodeExecutor:ExecuteOneNode", false),
             ("MuMech.MechJebModuleNodeExecutor:ExecuteAllNodes", false),
             ("MuMech.MechJebModuleLandingAutopilot:LandAtPositionTarget", false),
             ("MuMech.MechJebModuleLandingAutopilot:LandUntargeted", false),
             ("MuMech.MechJebModuleTranslatron:PanicSwitch", false),
             ("MuMech.MechJebModuleSmartASS:OnLoad", false),
-            ("RemoteTech.FlightComputer.Commands.ActionGroupCommand:Pop", true), // only with RemoteTech
             ("MuMech.UserPool:Add", false),
             ("MuMech.UserPool:Remove", false),
             ("MuMech.UserPool:Clear", false),
@@ -479,8 +477,8 @@ namespace MechJebRTBridge.Tests
         }
 
         // MechJebCore's "Ascent AP toggle" part action, clicked in the PAW (outside the physics
-        // step). Bound to an action group it fires from RT's ActionGroupCommand.Pop instead,
-        // which BridgeAddon wraps in Bypass; that path isn't covered here.
+        // step). Bound to an action group it fires when LightLag runs the delayed group, with
+        // LightLagAPI.IsRunningCommand true; that path isn't covered here.
         private static IEnumerator AscentToggleActionDelayed(Ctx c)
         {
             ComputerModule ap = c.Ascent();
@@ -506,27 +504,23 @@ namespace MechJebRTBridge.Tests
 
         // ---- cancel ----------------------------------------------------------
 
-        // The delay mod's own cancel: RemoteTech's queue window "x" (a CancelCommand, which ignores
-        // the manual extra delay), or LightLag's Abort (a cancel that arrives after the signal
-        // delay, before the command runs). Either way it overtakes the command and removes it
-        // without calling the bridge. The bridge must notice the command is gone.
+        // LightLag's Abort: a cancel that arrives after the signal delay, before the command runs.
+        // It overtakes the command and removes it without calling the seam, which must notice
+        // the command is gone.
         private static IEnumerator CancelQueued(Ctx c, object cmd)
         {
             c.SetCommandDelay(TestDelay);
-            // RT's queue is sorted by TimeStamp and silently drops a command whose TimeStamp
-            // equals a queued one's, so the cancel must not be sent in the same frame (same game
-            // time) as the command.
             yield return PhysicsTicks(3);
             int mark = c.Mark();
-            Check(c.Mod.Cancel(c.Vessel, cmd), $"{c.Mod.Name} didn't accept the cancel");
-            yield return WaitUntil(() => c.QueuedCount == 0, $"{c.Mod.Name} to cancel the command", TestDelay * 2 + 10);
+            Check(c.Mod.Cancel(c.Vessel, cmd), "LightLag didn't accept the abort");
+            yield return WaitUntil(() => c.QueuedCount == 0, "LightLag to abort the command", TestDelay * 2 + 10);
             c.CheckLog("EXEC ", mark, 0, "the cancelled command must not arrive");
         }
 
         private static object SingleQueued(Ctx c)
         {
             List<object> q = c.Queued();
-            Check(q.Count == 1, $"expected 1 bridge command in the {c.Mod.Name} queue, got {q.Count}");
+            Check(q.Count == 1, $"expected 1 LightLagMechJeb command in LightLag's queue, got {q.Count}");
             return q[0];
         }
 
@@ -543,7 +537,7 @@ namespace MechJebRTBridge.Tests
             int mark = c.Mark();
             ap.Users.Add(w);
             c.CheckLog("SCHED Rendezvous AP engage", mark, 1, "engage after a cancelled engage");
-            c.CheckLog("queue (cancelled or dropped)", mark, 1, "engage after a cancelled engage");
+            c.CheckLog("queue (aborted or dropped)", mark, 1, "engage after a cancelled engage");
             yield return WaitUntil(() => ap.Enabled, "Rendezvous AP to engage");
         }
 

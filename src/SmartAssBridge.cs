@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using MuMech;
 using UnityEngine;
 
-namespace MechJebRTBridge
+namespace LightLagMechJeb
 {
     /// <summary>
-    /// Route MechJeb's SmartASS attitude command through the signal-delay queue (RemoteTech or LightLag, see <see cref="DelayBackend"/>).
+    /// Route MechJeb's SmartASS attitude command through LightLag's command queue (see <see cref="LightLagLink"/>).
     ///
     /// Model: MechJeb is a computer *on board* the vessel. Pressing a SmartASS button is a
     /// *command* that must travel at light speed; the attitude-hold loop it starts runs
@@ -16,7 +16,9 @@ namespace MechJebRTBridge
     /// Patched from <see cref="BridgeAddon"/>:
     ///   - EngagePrefix  → prefix  on MechJebModuleSmartASS.Engage
     ///   - TrackPostfix  → postfix on MechJebCore.FixedUpdate
-    ///   - CaptureAttitudePostfix → postfix on MechJebModuleAttitudeController.Drive
+    ///
+    /// An attitude hold that has already arrived keeps flying through a lost link: LightLag
+    /// doesn't wipe an on-board autopilot's output.
     /// </summary>
     public static class SmartAssBridge
     {
@@ -38,7 +40,7 @@ namespace MechJebRTBridge
         private static readonly Dictionary<MechJebModuleSmartASS, MechJebModuleSmartASS.Target> _committed =
             new Dictionary<MechJebModuleSmartASS, MechJebModuleSmartASS.Target>();
 
-        // Commands in the delay queue per SmartASS. A command the delay mod drops without running it (e.g.
+        // Commands in LightLag's queue per SmartASS. A command LightLag drops without running it (e.g.
         // cancelled in the queue window) is forgotten here and in _pending.
         private static readonly InFlightSet<MechJebModuleSmartASS> _inFlight =
             new InFlightSet<MechJebModuleSmartASS>(token => _pending.Remove(token));
@@ -57,32 +59,6 @@ namespace MechJebRTBridge
             MechJebModuleSmartASS sass = __instance.GetComputerModule<MechJebModuleSmartASS>();
             if (sass != null && !_inFlight.Has(sass))
                 _committed[sass] = sass.target;
-        }
-
-        // ---- sanctioned pilot (attitude hold through signal blackout) -------
-        // RemoteTech wipes MechJeb's Drive output on a lost link. We capture it each frame and
-        // re-apply it as a sanctioned pilot (runs after RT's neutralize; DelayBackend.HoldAttitude),
-        // so an attitude hold that has already been commanded keeps flying without a link.
-        // Attitude only — throttle stays cut (no engine burns without a connection).
-
-        private static Vector3 _capAttitude;
-        private static int     _capFrame = -1;
-
-        internal static void CaptureAttitudePostfix(FlightCtrlState s)
-        {
-            _capAttitude = new Vector3(s.pitch, s.yaw, s.roll);
-            _capFrame    = Time.frameCount;
-
-            Vessel v = FlightGlobals.ActiveVessel;
-            if (v != null) DelayBackend.Current?.HoldAttitude(v.id, SanctionedAttitude);
-        }
-
-        private static void SanctionedAttitude(FlightCtrlState s)
-        {
-            if (_capFrame != Time.frameCount) return;
-            s.pitch = _capAttitude.x;
-            s.yaw   = _capAttitude.y;
-            s.roll  = _capAttitude.z;
         }
 
         // ---- command interception ------------------------------------------
@@ -105,47 +81,46 @@ namespace MechJebRTBridge
                 {
                     RevertHighlight(instance, committed);
                     BridgeCore.Message($"SmartASS: {requested} — no connection, command not sent");
-                    Debug.Log($"[MJ-RT Bridge] No connection (delay={delay}); SmartASS '{requested}' not sent.");
+                    Debug.Log($"[LightLagMechJeb] No connection (delay={delay}); SmartASS '{requested}' not sent.");
                     return false;
                 }
 
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Instance = instance, Target = requested, ResetPID = resetPID };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(vessel.id, token, requested, resetPID)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, requested, resetPID)))
                 {
                     _inFlight.Add(instance, vessel.id, token);
                     RevertHighlight(instance, committed);
                     if (delay >= 0.1)
                         BridgeCore.Message($"SmartASS: {requested} queued · signal delay {delay:F1}s");
-                    Debug.Log($"[MJ-RT Bridge] SCHED {requested} delay={delay:F2}s token={BridgeCore.Short(token)}" +
+                    Debug.Log($"[LightLagMechJeb] SCHED {requested} delay={delay:F2}s token={BridgeCore.Short(token)}" +
                               $" | pending={_pending.Count}: {PendingStack()}");
                     return false;
                 }
 
-                // The delay mod refused (e.g. not the active vessel) — run locally rather than drop.
+                // LightLag refused (e.g. not the active vessel) — run locally rather than drop.
                 _pending.Remove(token);
                 return true;
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] OnEngage error, running command locally: " + e);
+                Debug.LogError("[LightLagMechJeb] OnEngage error, running command locally: " + e);
                 return true;
             }
         }
 
-        // ---- arrival callback (invoked by reflection after the delay) -------
+        // ---- arrival callback (LightLag calls it by reflection) ------------
 
         /// <summary>
-        /// Called by the delay mod once the signal delay has elapsed. Must be public static and
-        /// match the signature RemoteTech expects: (ConfigNode) → bool (false = one-shot); LightLag
-        /// ignores the result.
+        /// Called by LightLag (by reflection, from the command node's ReflectionType and
+        /// ReflectionPopMethod) once the command has crossed the signal delay. Must be public static.
         /// </summary>
-        public static bool RtPop(ConfigNode data)
+        public static void Run(ConfigNode data)
         {
             try
             {
-                string token = BridgeCore.GetValueDeep(data, "Token");
+                string token = data?.GetValue("Token");
 
                 MechJebModuleSmartASS sass;
                 MechJebModuleSmartASS.Target target;
@@ -160,17 +135,17 @@ namespace MechJebRTBridge
                     sass      = BridgeCore.ResolveModule(p.Instance, out string reason);
                     reconstructed = reason != null;
                     if (reconstructed && sass != null)
-                        Debug.Log($"[MJ-RT Bridge] EXEC using fresh SmartASS ({reason}) for {target} token={BridgeCore.Short(token)}");
+                        Debug.Log($"[LightLagMechJeb] EXEC using fresh SmartASS ({reason}) for {target} token={BridgeCore.Short(token)}");
                 }
                 else
                 {
                     // _pending lost (shouldn't normally happen) — reconstruct from persisted node.
-                    string targetStr = BridgeCore.GetValueDeep(data, "SATarget");
-                    string resetStr  = BridgeCore.GetValueDeep(data, "SAResetPID");
+                    string targetStr = data?.GetValue("SATarget");
+                    string resetStr  = data?.GetValue("SAResetPID");
                     if (targetStr == null || resetStr == null)
                     {
-                        Debug.LogWarning($"[MJ-RT Bridge] EXEC ?? token={BridgeCore.Short(token)} — not in pending and no fallback data; skipping");
-                        return false;
+                        Debug.LogWarning($"[LightLagMechJeb] EXEC ?? token={BridgeCore.Short(token)} — not in pending and no fallback data; skipping");
+                        return;
                     }
                     sass          = BridgeCore.ResolveModule<MechJebModuleSmartASS>(null, out _);
                     target        = (MechJebModuleSmartASS.Target)int.Parse(targetStr);
@@ -180,8 +155,8 @@ namespace MechJebRTBridge
 
                 if (sass == null)
                 {
-                    Debug.LogWarning($"[MJ-RT Bridge] EXEC ?? {target} token={BridgeCore.Short(token)} — no SmartASS on active vessel; skipping");
-                    return false;
+                    Debug.LogWarning($"[LightLagMechJeb] EXEC ?? {target} token={BridgeCore.Short(token)} — no SmartASS on active vessel; skipping");
+                    return;
                 }
 
                 sass.target      = target;
@@ -195,15 +170,14 @@ namespace MechJebRTBridge
                 bool attEnabled = sass.Core?.Attitude?.Enabled ?? false;
                 int  attUsers   = sass.Core?.Attitude?.Users?.Count ?? -1;
                 bool sassIsUser = sass.Core?.Attitude?.Users?.Contains(sass) ?? false;
-                Debug.Log($"[MJ-RT Bridge] EXEC{src} {target} token={BridgeCore.Short(token)}" +
+                Debug.Log($"[LightLagMechJeb] EXEC{src} {target} token={BridgeCore.Short(token)}" +
                           $" | {BridgeCore.StateAtExec()} | pending={_pending.Count}: {PendingStack()}" +
                           $" | attCtrl enabled={attEnabled} users={attUsers} sassIsUser={sassIsUser}");
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] RtPop error: " + e);
+                Debug.LogError("[LightLagMechJeb] Run error: " + e);
             }
-            return false;
         }
 
         // ---- helpers -------------------------------------------------------
@@ -213,16 +187,14 @@ namespace MechJebRTBridge
             if (_committed.ContainsKey(instance)) instance.target = committed;
         }
 
-        private static ConfigNode BuildCommandNode(Guid vesselId, string token,
+        private static ConfigNode BuildCommandNode(string token,
                                                     MechJebModuleSmartASS.Target target, bool resetPID)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
-                vesselId, token, Executor,
-                popType:     typeof(SmartAssBridge),
-                popMethod:   nameof(RtPop),
-                queueLabel:  $"SmartASS → {target}",
-                activeLabel: $"SmartASS: {target}",
-                shortLabel:  "SmartASS");
+                token, Executor,
+                runType:    typeof(SmartAssBridge),
+                runMethod:  nameof(Run),
+                queueLabel: $"SmartASS → {target}");
             // Persisted payload — enough to reconstruct the action after a reload.
             node.AddValue("SATarget",   (int)target);
             node.AddValue("SAResetPID", resetPID.ToString());

@@ -2,8 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <RootNamespace>MechJebRTBridge</RootNamespace>
-    <AssemblyName>MechJebRTBridge</AssemblyName>
+    <RootNamespace>LightLagMechJeb</RootNamespace>
+    <AssemblyName>LightLagMechJeb</AssemblyName>
     <LangVersion>8</LangVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <Prefer32Bit>false</Prefer32Bit>
@@ -19,9 +19,8 @@
     <PackageReference Include="KSPBuildTools" Version="1.1.1" />
   </ItemGroup>
 
-  <!-- Build-time references: MechJeb and Harmony. The delay mod (RemoteTech or LightLag) isn't
-       referenced: src/Backends finds whichever is installed by reflection, so one DLL works
-       with either. CKANIdentifier drives `ckan install` in CI via setup-ckan + install-dependencies.
+  <!-- Build-time references: MechJeb and Harmony. LightLag isn't referenced: src/LightLagLink.cs
+       reaches its API by reflection, so CI needn't install it. CKANIdentifier drives `ckan install` in CI via setup-ckan + install-dependencies.
        Locally, set KSPBT_InstallCKANDependencies=false (see Directory.Build.props.user). -->
   <ItemGroup>
     <ModReference Include="MechJeb2">
@@ -40,9 +39,9 @@
        Destination is gitignored; it ends up in GameData/ for packaging. -->
   <ItemGroup>
     <KSPVersionFile Include=".">
-      <Destination>$(KSPBT_ModRoot)MechJebRTBridge.version</Destination>
-      <URL>https://github.com/MinmusMachineWorks/MechJebRTBridge/releases/latest/download/MechJebRTBridge.version</URL>
-      <Download>https://github.com/MinmusMachineWorks/MechJebRTBridge/releases/latest</Download>
+      <Destination>$(KSPBT_ModRoot)LightLagMechJeb.version</Destination>
+      <URL>https://github.com/MinmusMachineWorks/LightLagMechJeb/releases/latest/download/LightLagMechJeb.version</URL>
+      <Download>https://github.com/MinmusMachineWorks/LightLagMechJeb/releases/latest</Download>
       <KSP_Version>1.12</KSP_Version>
       <KSP_Version_Min>1.8</KSP_Version_Min>
       <KSP_Version_Max>1.12</KSP_Version_Max>

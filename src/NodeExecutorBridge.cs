@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using MuMech;
 using UnityEngine;
 
-namespace MechJebRTBridge
+namespace LightLagMechJeb
 {
     /// <summary>
-    /// Route MechJeb's node executor commands through the signal-delay queue (RemoteTech or LightLag, see <see cref="DelayBackend"/>).
+    /// Route MechJeb's node executor commands through LightLag's command queue (see <see cref="LightLagLink"/>).
     ///
     /// Patched from <see cref="BridgeAddon"/>:
     ///   - ExecuteOneNodePrefix  → prefix on MechJebModuleNodeExecutor.ExecuteOneNode
@@ -54,18 +54,18 @@ namespace MechJebRTBridge
                 if (!BridgeCore.IsConnected(delay))
                 {
                     BridgeCore.Message($"Node Executor: {ModeLabel(mode)} — no connection, command not sent");
-                    Debug.Log($"[MJ-RT Bridge] No connection (delay={delay}); NodeExecutor '{mode}' not sent.");
+                    Debug.Log($"[LightLagMechJeb] No connection (delay={delay}); NodeExecutor '{mode}' not sent.");
                     return false;
                 }
 
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Instance = instance, Mode = mode };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(vessel.id, token, mode)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, mode)))
                 {
                     if (delay >= 0.1)
                         BridgeCore.Message($"Node Executor: {ModeLabel(mode)} queued · signal delay {delay:F1}s");
-                    Debug.Log($"[MJ-RT Bridge] SCHED NodeExecutor {mode} delay={delay:F2}s token={BridgeCore.Short(token)}");
+                    Debug.Log($"[LightLagMechJeb] SCHED NodeExecutor {mode} delay={delay:F2}s token={BridgeCore.Short(token)}");
                     return false;
                 }
 
@@ -74,19 +74,19 @@ namespace MechJebRTBridge
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] NodeExecutor OnExecute error, running locally: " + e);
+                Debug.LogError("[LightLagMechJeb] NodeExecutor OnExecute error, running locally: " + e);
                 return true;
             }
         }
 
-        // ---- arrival callback (the delay mod calls it by reflection) -------
+        // ---- arrival callback (LightLag calls it by reflection) ------------
 
-        public static bool RtPop(ConfigNode data)
+        public static void Run(ConfigNode data)
         {
             try
             {
-                string token   = BridgeCore.GetValueDeep(data, "Token");
-                string modeStr = BridgeCore.GetValueDeep(data, "NEMode");
+                string token   = data?.GetValue("Token");
+                string modeStr = data?.GetValue("NEMode");
 
                 MechJebModuleNodeExecutor executor;
                 ExecMode mode;
@@ -97,14 +97,14 @@ namespace MechJebRTBridge
                     mode     = p.Mode;
                     executor = BridgeCore.ResolveModule(p.Instance, out string reason);
                     if (reason != null && executor != null)
-                        Debug.Log($"[MJ-RT Bridge] NodeExecutor EXEC using fresh instance ({reason}) mode={mode} token={BridgeCore.Short(token)}");
+                        Debug.Log($"[LightLagMechJeb] NodeExecutor EXEC using fresh instance ({reason}) mode={mode} token={BridgeCore.Short(token)}");
                 }
                 else
                 {
                     if (modeStr == null)
                     {
-                        Debug.LogWarning($"[MJ-RT Bridge] NodeExecutor EXEC ?? token={BridgeCore.Short(token)} — no fallback data; skipping");
-                        return false;
+                        Debug.LogWarning($"[LightLagMechJeb] NodeExecutor EXEC ?? token={BridgeCore.Short(token)} — no fallback data; skipping");
+                        return;
                     }
                     mode     = (ExecMode)Enum.Parse(typeof(ExecMode), modeStr);
                     executor = BridgeCore.ResolveModule<MechJebModuleNodeExecutor>(null, out _);
@@ -112,17 +112,17 @@ namespace MechJebRTBridge
 
                 if (executor == null)
                 {
-                    Debug.LogWarning($"[MJ-RT Bridge] NodeExecutor EXEC ?? {mode} token={BridgeCore.Short(token)} — no NodeExecutor on active vessel; skipping");
-                    return false;
+                    Debug.LogWarning($"[LightLagMechJeb] NodeExecutor EXEC ?? {mode} token={BridgeCore.Short(token)} — no NodeExecutor on active vessel; skipping");
+                    return;
                 }
 
                 // Guard: Init() will throw if there are no maneuver nodes.
                 if (!executor.Vessel.patchedConicsUnlocked() ||
                     executor.Vessel.patchedConicSolver.maneuverNodes.Count == 0)
                 {
-                    Debug.LogWarning($"[MJ-RT Bridge] NodeExecutor EXEC {mode} token={BridgeCore.Short(token)} — no maneuver nodes present; skipping");
+                    Debug.LogWarning($"[LightLagMechJeb] NodeExecutor EXEC {mode} token={BridgeCore.Short(token)} — no maneuver nodes present; skipping");
                     BridgeCore.Message("Node Executor: no maneuver nodes when command arrived");
-                    return false;
+                    return;
                 }
 
                 BridgeCore.Bypass = true;
@@ -140,26 +140,23 @@ namespace MechJebRTBridge
                 }
                 finally { BridgeCore.Bypass = false; }
 
-                Debug.Log($"[MJ-RT Bridge] NodeExecutor EXEC {mode} token={BridgeCore.Short(token)} | {BridgeCore.StateAtExec()}");
+                Debug.Log($"[LightLagMechJeb] NodeExecutor EXEC {mode} token={BridgeCore.Short(token)} | {BridgeCore.StateAtExec()}");
             }
             catch (Exception e)
             {
-                Debug.LogError("[MJ-RT Bridge] NodeExecutorBridge.RtPop error: " + e);
+                Debug.LogError("[LightLagMechJeb] NodeExecutorBridge.Run error: " + e);
             }
-            return false;
         }
 
         // ---- helpers -------------------------------------------------------
 
-        private static ConfigNode BuildCommandNode(Guid vesselId, string token, ExecMode mode)
+        private static ConfigNode BuildCommandNode(string token, ExecMode mode)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
-                vesselId, token, Executor,
-                popType:     typeof(NodeExecutorBridge),
-                popMethod:   nameof(RtPop),
-                queueLabel:  $"Node Executor → {ModeLabel(mode)}",
-                activeLabel: $"Node Executor: {ModeLabel(mode)}",
-                shortLabel:  "NodeExec");
+                token, Executor,
+                runType:    typeof(NodeExecutorBridge),
+                runMethod:  nameof(Run),
+                queueLabel: $"Node Executor → {ModeLabel(mode)}");
             node.AddValue("NEMode", mode.ToString());
             return node;
         }

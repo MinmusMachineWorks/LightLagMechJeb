@@ -1,30 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- In-game test harness for the bridge. Dev-only: never part of the release zip.
-       Builds to tests/MechJebRTBridge.Tests/GameData/MechJebRTBridge.Tests/Plugins/ (gitignored)
-       and, via Directory.Build.targets, into $(KSPBT_GameRoot)/GameData/MechJebRTBridge.Tests/Plugins/.
+       Builds to tests/LightLagMechJeb.Tests/GameData/LightLagMechJeb.Tests/Plugins/ (gitignored)
+       and, via Directory.Build.targets, into $(KSPBT_GameRoot)/GameData/LightLagMechJeb.Tests/Plugins/.
        See tests/README.md. -->
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <RootNamespace>MechJebRTBridge.Tests</RootNamespace>
-    <AssemblyName>MechJebRTBridge.Tests</AssemblyName>
+    <RootNamespace>LightLagMechJeb.Tests</RootNamespace>
+    <AssemblyName>LightLagMechJeb.Tests</AssemblyName>
     <LangVersion>8</LangVersion>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <Prefer32Bit>false</Prefer32Bit>
     <!-- Overrides the repo-wide Directory.Build.props value, which points at the release
-         packaging folder. The test DLL must never land in GameData/MechJebRTBridge/. -->
-    <KSPBT_ModRoot>$(MSBuildThisFileDirectory)GameData/MechJebRTBridge.Tests/</KSPBT_ModRoot>
+         packaging folder. The test DLL must never land in GameData/LightLagMechJeb/. -->
+    <KSPBT_ModRoot>$(MSBuildThisFileDirectory)GameData/LightLagMechJeb.Tests/</KSPBT_ModRoot>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="KSPBuildTools" Version="1.1.1" />
   </ItemGroup>
 
-  <!-- No reference to MechJebRTBridge itself: the tests are black-box. They drive MechJeb the
-       way a click (or an autopilot) would, and observe the delay mod's queue, MechJeb's module
-       state, and the bridge's [MJ-RT Bridge] log lines. The delay mod (RemoteTech or LightLag)
-       isn't referenced either: DelayMod.cs reaches whichever is installed by reflection. -->
+  <!-- No reference to LightLagMechJeb itself: the tests are black-box. They drive MechJeb the
+       way a click (or an autopilot) would, and observe LightLag's queue, MechJeb's module state,
+       and the mod's [LightLagMechJeb] log lines. LightLag isn't referenced either: LightLagMod.cs
+       reaches it by reflection. -->
   <ItemGroup>
     <ModReference Include="MechJeb2">
       <DLLPath>GameData/MechJeb2/Plugins/MechJeb2.dll</DLLPath>

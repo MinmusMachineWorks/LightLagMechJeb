@@ -2,7 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 
-namespace MechJebRTBridge.Tests
+namespace LightLagMechJeb.Tests
 {
     /// <summary>Thrown by <see cref="Ctx.Check"/>: the test failed.</summary>
     internal sealed class TestFailure : Exception
@@ -81,7 +81,7 @@ namespace MechJebRTBridge.Tests
         private static void Dispose(Frame f)
         {
             try { (f.It as IDisposable)?.Dispose(); }
-            catch (Exception e) { UnityEngine.Debug.LogError("[MJ-RT Test] error while unwinding a test: " + e); }
+            catch (Exception e) { UnityEngine.Debug.LogError("[LightLagMechJeb Test] error while unwinding a test: " + e); }
         }
 
         internal void FixedUpdate()
@@ -142,7 +142,7 @@ namespace MechJebRTBridge.Tests
                     return true;
                 }
             }
-            UnityEngine.Debug.LogError("[MJ-RT Test] unguarded exception, run aborted: " + e);
+            UnityEngine.Debug.LogError("[LightLagMechJeb Test] unguarded exception, run aborted: " + e);
             return false;
         }
     }

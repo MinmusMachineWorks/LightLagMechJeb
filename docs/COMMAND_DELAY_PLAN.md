@@ -1,4 +1,4 @@
-# MechJeb ⇄ RemoteTech — Command Delay Implementation Plan
+# LightLagMechJeb — Command Delay Implementation Plan
 
 Status of this doc: **design + inventory**. It captures everything learned while building
 the SmartASS proof of concept, so the same treatment can be rolled out to every MechJeb
@@ -10,7 +10,7 @@ and may drift between MechJeb versions — re-verify method names before patchin
 ## 1. The principle
 
 **MechJeb is a computer *on board* the vessel.** Every action taken in the MechJeb UI is a
-*command*. Under RemoteTech, a command issued to a vessel that lacks local control must
+*command*. Under LightLag, a command issued to a vessel that lacks local control must
 travel the light-speed link before it takes effect. But the *program* a command starts
 (attitude hold, landing descent, node burn…) runs **locally and instantly** on the vessel —
 its per-frame control loop is never delayed.
@@ -37,45 +37,35 @@ Established by the SmartASS implementation (`src/SmartAssBridge.cs`). Every seam
 Player clicks a MechJeb command button
         │
         ▼
-Harmony PREFIX on the command method  ── if RT off OR vessel has local control ──▶ run normally
-        │  (RT on AND no local control)
+Harmony PREFIX on the command method  ── if LightLag doesn't apply (delay off, local control) ──▶ run normally
+        │  (LightLagAPI.Applies)
         ▼
-Snapshot intent  →  API.QueueCommandToFlightComputer(ConfigNode)   [RemoteTech applies delay]
-        │                                                            (command shows in FC queue)
+Snapshot intent  →  LightLagAPI.QueueCommand(vesselId, ConfigNode)   [LightLag applies delay]
+        │                                                              (command shows in its queue)
         ▼  return false  (suppress the immediate action)
    ...light-speed delay elapses...
         │
         ▼
-RemoteTech reflects back into our public static  RtPop(ConfigNode)
+LightLag reflects back into our public static  Run(ConfigNode)   (in the physics step)
         │
         ▼
 Re-invoke the real MechJeb method behind a bypass guard  →  program starts, runs locally
 ```
 
-Key RemoteTech API (all public, present since the 1.9.x release — verified stable):
-- `RemoteTech.API.API.IsRemoteTechEnabled()`
-- `RemoteTech.API.API.HasLocalControl(Guid)`
-- `RemoteTech.API.API.GetShortestSignalDelay(Guid)` — for UI cues
-- `RemoteTech.API.API.QueueCommandToFlightComputer(ConfigNode)` — enqueues an
-  `ExternalAPICommand` whose `ReflectionPopMethod`/`ReflectionExecuteMethod` call us back.
+LightLag's API (`LightLag.LightLagAPI`, `ApiVersion` 1; `docs/DESIGN.md` §4 in LightLag), reached
+by reflection with cached delegates in `src/LightLagLink.cs`, so LightLag isn't a build reference:
+- `Applies(Guid)`: commands to the vessel are delayed (or refused with no link) → `NeedsDelay`.
+- `IsConnected(Guid)`, `GetDelay(Guid)` → `Delay` (+Infinity without a connection).
+- `QueueCommand(Guid, ConfigNode)` → command id, or `Guid.Empty` if refused. `LightLagLink` keeps
+  token → id.
+- `IsQueued(Guid, Guid)`: the command hasn't run, been aborted or dropped → `IsQueued(token)`.
+- `IsRunningCommand`: LightLag is running a queued command now → not a player click.
 
-Command node contract (see `BuildCommandNode`): `GUIDString`, `Executor`, `ReflectionType`
-(assembly-qualified), `ReflectionPopMethod`, labels, plus our own `Token`. One-shot commands
-do their work in the Pop method and return `false` (no Execute method → not kept active).
+Command node contract (`BridgeCore.BuildBaseNode`, node name `LIGHTLAG_MECHJEB`): `Executor`,
+`ReflectionType` (assembly-qualified), `ReflectionPopMethod` (`Run`), `QueueLabel`, plus our own
+`Token` and the seam's payload. LightLag copies the node when queued and hands `Run` a copy.
 
-**Delay backends (`src/Backends/`).** The queue isn't RemoteTech's alone: `DelayBackend.Current`
-is RemoteTech's backend if `RemoteTech.API.API` is loaded, else LightLag's if `LightLag.LightLagAPI`
-is, else none (nothing is delayed). Both are reached by reflection with cached delegates, so
-neither mod is a build reference and one DLL works with either. They take the same node and call
-the same `RtPop`:
-- **RemoteTech:** `NeedsDelay` = enabled and no local control; `Queue` =
-  `QueueCommandToFlightComputer`; `IsQueued` reads the flight computer's queue for the token;
-  `HoldAttitude` adds the sanctioned pilot.
-- **LightLag:** `NeedsDelay` = `LightLagAPI.Applies`; `Delay` = +Infinity unless `IsConnected`;
-  `Queue` = `QueueCommand`, keeping token → command id for `IsQueued`; `RunningCommand` =
-  `IsRunningCommand`; no attitude hold (LightLag doesn't wipe the controls).
-
-Dependencies: a hard reference to MechJeb2 (the bridge patches it); **Harmony** for interception
+Dependencies: a hard reference to MechJeb2 (the mod patches it); **Harmony** for interception
 (MechJeb exposes no events). Target `net48`.
 
 ---
@@ -86,8 +76,8 @@ Dependencies: a hard reference to MechJeb2 (the bridge patches it); **Harmony** 
 The activation method and any parameter mutation are commands. The `Drive` loop is local.
 
 ### B. One-shot discrete actions — delay the whole action as a single command
-Instantaneous events (stage, deploy, abort). Delay the event itself (mirrors RemoteTech's
-own `ActionGroupCommand`/`PartActionCommand`).
+Instantaneous events (stage, deploy, abort). Delay the event itself (mirrors LightLag's own
+action-group and part-action commands).
 
 ### C. Pure local — never delayed
 Planning, information, and UI navigation that never write `FlightCtrlState` / never command
@@ -105,10 +95,10 @@ the UI immediately. Reference implementation (SmartASS):
   `OnFixedUpdate`: that one only runs while the module is Enabled (§10).
 - On interception: revert the UI field to the actual state, and post a screen message
   `"<action> queued · signal delay X.Xs"` (`ScreenMessages.PostScreenMessage`).
-- On `RtPop`: set the UI field to the requested state, update `_committed`, run the command
+- On `Run`: set the UI field to the requested state, update `_committed`, run the command
   — so the highlight snaps over exactly when the vessel acts.
 - Track commands in flight per module with `InFlightSet<T>` (`_inFlight`), keyed by token. It
-  covers rapid re-clicks, and it forgets a command RemoteTech drops without popping (§10).
+  covers rapid re-clicks, and it forgets a command LightLag drops without running it (§10).
 
 This is safe only because the control loop is **latched** at activation (e.g. SmartASS
 `Engage()` pushes into `Core.Attitude`; the UI `target` field is display-only). **Verify per
@@ -119,7 +109,7 @@ seam** that the UI field is display-only before reverting it.
 ## 5. Master command inventory
 
 The full inventory lives in [`MECHJEB_COVERAGE.md`](MECHJEB_COVERAGE.md). For every MechJeb
-feature it lists the hand action it replaces, whether RemoteTech delays that action, the seam,
+feature it lists the hand action it replaces, whether LightLag delays that action, the seam,
 and its status. Update that file, not this one, when coverage changes.
 
 > Activation-shape note: many programs don't expose a distinct "Start" method — they enable
@@ -135,11 +125,11 @@ and its status. Update that file, not this one, when coverage changes.
 1. **Find the command boundary** — the public method a UI button/`KSPAction` invokes that
    changes vessel state (`Users.Add/Clear`, `Enabled=`, or a setpoint write). Confirm it
    *latches* (so the loop is local) and identify the display-only UI field, if any.
-2. **Harmony-prefix it.** Guard: `!BridgeCore.IsPlayerCommand(...)` → run; `!IsRemoteTechEnabled()` → run;
-   `HasLocalControl` → run. Otherwise snapshot params, queue via RT, revert UI field, post
-   cue, return `false`.
+2. **Harmony-prefix it.** Guard: `!BridgeCore.IsPlayerCommand(...)` → run; `!NeedsDelay` → run;
+   no connection → refuse with a message. Otherwise snapshot params, queue with
+   `BridgeCore.Queue`, revert UI field, post cue, return `false`.
 3. **Serialize the intent** into the command node (§8 persistence) or stash it by token.
-4. **`RtPop`**: rebuild params, set `_bypass`, re-invoke the real method, update UI/committed
+4. **`Run`**: rebuild params, set `_bypass`, re-invoke the real method, update UI/committed
    state, clear in-flight.
 5. **Cancellation** (`StopLanding`, `Abort`, disable) is *also* a command — delay it too
    (except the emergency local cutoff, §8).
@@ -163,14 +153,15 @@ A running program's parameter changes are **new delayed commands**, not free loc
 
 - **Persistence across save/load (✅ basic, mode only).** Each seam stashes its intent in memory
   by token *and* writes a payload into the command `ConfigNode` (`SATarget`/`SAResetPID`,
-  `NEMode`, `LAMode`). RemoteTech persists `ExternalAPICommand` nodes, so if the in-memory map is
-  gone when `RtPop` fires, the seam rebuilds the command from the payload against a freshly
+  `NEMode`, `LAMode`). LightLag saves queued commands with the vessel, so if the in-memory map is
+  gone when `Run` fires, the seam rebuilds the command from the payload against a freshly
   resolved module (`BridgeCore.ResolveModule`). Gap: only the mode is serialized. Rich setpoints
   (landing target coordinates, the node list) are read live at arrival time. Seams with
   setpoints (§7) need to serialize them too.
 - **Signal-loss policy (⚠️ not wired).** If the link drops while a program runs, should the
   onboard program keep flying (it's local) or cut out? The "computer on board" model says it
-  keeps running — which differs from stock RT neutralizing controls. MechJeb exposes
+  keeps running, which is what LightLag does: it leaves an autopilot's `OnFlyByWire` output
+  alone, so attitude *and* throttle keep going without a link (not yet checked in real flight). MechJeb exposes
   `MechJebCore.DeactivateControl` (`MechJebCore.cs:73`) for an emergency local cutoff; decide
   and wire a policy. This is the one place an *instant* (undelayed) action is correct.
 - **Cancellation delay (⚠️ open).** Deactivations should take the same light-speed time to
@@ -184,14 +175,10 @@ A running program's parameter changes are **new delayed commands**, not free loc
   persistence path.
 - **Telemetry is not delayed (out of scope).** The MechJeb UI shows live vessel state; a
   strict model would delay displayed readouts by one-way light time. Large change; deferred.
-- **Active vessel only.** `QueueCommandToFlightComputer` accepts commands only for the active
-  vessel (a RemoteTech API constraint); LightLag's `QueueCommand` needs a loaded one — fine for
-  player-driven UI.
-- **Signal loss under LightLag.** LightLag leaves an autopilot's `OnFlyByWire` output alone, so
-  a running MechJeb program keeps attitude *and* throttle without a link, unlike under
-  RemoteTech (§10). That fits the on-board-computer model; not yet checked in game.
+- **Active vessel only.** LightLag's `QueueCommand` needs a loaded vessel, and the seams only
+  act on the active one: fine for player-driven UI.
 - **Version coupling.** Harmony patches MechJeb internals; a signature change surfaces as a
-  load/JIT failure and needs a bridge recompile. Keep a guard/log per patch.
+  load/JIT failure and needs a recompile. Keep a guard/log per patch.
 
 ---
 
@@ -210,7 +197,7 @@ A running program's parameter changes are **new delayed commands**, not free loc
 
 ---
 
-## 10. Reference implementation gotchas (learned from SmartASS)
+## 10. Reference implementation gotchas
 
 - **Command methods have internal callers.** `ExecuteOneNode/AllNodes`, `LandUntargeted` and
   `SmartASS.Engage` are also called by running autopilots (Rendezvous, Ascent, Hoverslam,
@@ -218,27 +205,21 @@ A running program's parameter changes are **new delayed commands**, not free loc
   seam prefix with `if (!BridgeCore.IsPlayerCommand(...)) return true;`. It treats physics-step
   calls (`Time.inFixedTimeStep`) and Bypass regions as internal. A new non-physics-step internal
   caller needs a Bypass wrapper in `BridgeAddon`. See `MECHJEB_COVERAGE.md` §5.1.
-- **RT-delayed action groups re-enter the bridge.** MechJeb `KSPAction`s bound to an action group
-  fire from RT's `ActionGroupCommand.Pop`, after RT's delay. `BridgeAddon` wraps that Pop in Bypass
-  so they aren't delayed twice. Any other RT command that can fire MechJeb code (e.g. a future
-  `EventCommand` path to a MechJeb `KSPEvent`) needs the same wrapper.
-
-- **RT's manual extra delay** is `FlightComputer.TotalDelay` (the "Delay (+ signal)" field in
-  RT's queue window). `Enqueue` adds `max(0, TotalDelay − Delay)` as the command's
-  `ExtraDelay`. The test harness uses it to get a few seconds of delay in LKO. RT pops queued
-  commands in `FlightComputer.OnUpdate` (the `Update` phase), so `RtPop` runs outside the
-  physics step.
-- **RT can drop a queued command without telling us.** There are three ways:
-  - A `CancelCommand` from the queue window's "x" removes our `ExternalAPICommand` without calling
-    the bridge. It ignores extra delay, so it can overtake the command.
-  - A command that comes due while the vessel is unpowered is removed unpopped.
-  - Hibernation drops queued commands.
-
-  `QueueCommandToFlightComputer` also returns true when `Enqueue` silently discards the command
-  (`!InputAllowed`, or a queue entry that compares equal). So in-flight state must not be
-  cleared only in `RtPop`. `InFlightSet.Has` checks each entry against the live queue
-  (`BridgeCore.IsQueued`, which reads the private `ExternalAPICommand.externalData` for our
-  `Token`). See `MECHJEB_COVERAGE.md` §5.4.
+- **LightLag runs its queued commands in the physics step** (`CommandQueue.Process`, from
+  `LightLagVessel.FixedUpdate`), with `LightLagAPI.IsRunningCommand` true. So `Run` and an action
+  group bound to a MechJeb action are both on-board calls to `IsPlayerCommand`, which also checks
+  `LightLagLink.RunningCommand`: they aren't delayed twice. LightLag doesn't hook MechJeb's IMGUI
+  windows, so a MechJeb click is delayed only by this mod; a MechJeb part-menu button (the Ascent
+  AP toggle) is delayed by LightLag's part-menu hook and runs on board, so the mod lets it through.
+- **LightLag's extra delay** is `LightLagVessel.ExtraDelay` (the extra-delay field in its queue
+  panel). A command runs at the later of its arrival and sent + extra delay. The test harness
+  uses it to get a few seconds of delay in LKO.
+- **LightLag can drop a queued command without calling us.** The queue panel's Abort sends a
+  cancel that removes the command when it reaches the vessel, and a command can be removed from
+  the queue without running. So in-flight state must not be cleared only in `Run`.
+  `InFlightSet.Has` checks each entry against the live queue (`BridgeCore.IsQueued`, i.e.
+  `LightLagAPI.IsQueued` with the id `QueueCommand` returned for the token). See
+  `MECHJEB_COVERAGE.md` §5.4.
 
 - The UI sets the state field (`target`) **before** calling the command (`Engage`), so the
   prefix already sees the new value — track the *previous* value out-of-band (per-physics-step
@@ -248,19 +229,8 @@ A running program's parameter changes are **new delayed commands**, not free loc
   included) is Enabled only while its window is open. A per-frame hook on a module's own
   callbacks therefore stops when its window closes. Hook `MechJebCore.FixedUpdate` instead. See
   `MECHJEB_COVERAGE.md` §5.5.
-- `RtPop` must be `public static bool RtPop(ConfigNode)`; RemoteTech invokes it by reflection
-  via `Type.GetType(AssemblyQualifiedName)` — keep the type public. LightLag calls the same
-  method the same way and ignores the result.
-- **LightLag runs its queued commands in the physics step** (`CommandQueue.Process`, from
-  `LightLagVessel.FixedUpdate`), with `LightLagAPI.IsRunningCommand` true. So an action group
-  bound to a MechJeb action is already an on-board call to `IsPlayerCommand`; it also checks
-  `DelayBackend.RunningCommand`. LightLag doesn't hook MechJeb's IMGUI windows, so a MechJeb
-  click is delayed only by the bridge; a MechJeb part-menu button (the Ascent AP toggle) is
-  delayed by LightLag's part-menu hook and runs on board, so the bridge lets it through.
-- **LightLag hands back the node itself**, not wrapped in `ExternalData`; `GetValueDeep` reads both.
-- RemoteTech wraps the queued node under an `ExternalData`/`MJRT` subnode before handing it
-  back; read values with a shallow recursive lookup (`GetValueDeep`).
-- One-shot = provide only `ReflectionPopMethod`, do the work there, return `false`.
-- The bridge target framework must be ≤ RemoteTech's (released RT = old .NET 4.5 → build
-  `net48`; the unreleased Burst rewrite targeted `net481` and forced a bump — watch for this).
-```
+- `Run` must be `public static void Run(ConfigNode)` on a public type: LightLag finds it by
+  `Type.GetType(AssemblyQualifiedName)` and invokes it by reflection.
+- Read the node's values directly (`data.GetValue("…")`): LightLag hands back the node itself,
+  not wrapped.
+- The target framework must be ≤ KSP's runtime (`net48`).
