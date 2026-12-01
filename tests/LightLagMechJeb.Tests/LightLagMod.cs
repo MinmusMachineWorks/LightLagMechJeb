@@ -8,8 +8,9 @@ namespace LightLagMechJeb.Tests
 {
     /// <summary>
     /// LightLag as the harness drives it, by reflection, so the harness builds without it. It
-    /// covers what the tests need: its queue (the mod's commands in it), an extra delay so commands
-    /// take a few seconds in LKO, aborting a queued command, and cutting the link.
+    /// covers what the tests need: its queue (the mod's commands in it), its Executing list and
+    /// Stop, an extra delay so commands take a few seconds in LKO, aborting a queued command, and
+    /// cutting the link.
     ///
     /// LightLag can't cut a link on demand, so <see cref="SetBlackout"/> patches
     /// <c>LightLagAPI.IsConnected</c> to report no connection for the vessel. That's the call
@@ -65,6 +66,21 @@ namespace LightLagMechJeb.Tests
 
         private static bool IsOurCommand(ConfigNode node) =>
             (node?.GetValue("ReflectionType") ?? "").Contains("LightLagMechJeb");
+
+        /// <summary>LightLagMechJeb's commands in the vessel's Executing list (opaque handles).</summary>
+        internal List<object> Executing(Vessel v)
+        {
+            object queue = Traverse.Create(Module(v)).Property("Queue").GetValue();
+            var all = (Traverse.Create(queue).Property("Executing").GetValue() as IEnumerable)?.Cast<object>() ?? Enumerable.Empty<object>();
+            return all.Where(c => IsOurCommand(Traverse.Create(c).Field("Data").GetValue<ConfigNode>())).ToList();
+        }
+
+        /// <summary>
+        /// The flight computer's Stop on an executing command, arriving <paramref name="seconds"/>
+        /// from now (LightLag uses the signal delay; the tests use a longer one to see it wait).
+        /// </summary>
+        internal void Stop(object command, double seconds) =>
+            Traverse.Create(command).Field("StopArrivalUT").SetValue(Planetarium.GetUniversalTime() + seconds);
 
         internal string Label(object command) => Traverse.Create(command).Property("Label").GetValue<string>();
 

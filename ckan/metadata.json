@@ -14,7 +14,8 @@
       "name": "MechJeb2"
     },
     {
-      "name": "LightLag"
+      "name": "LightLag",
+      "min_version": "0.2.0"
     },
     {
       "name": "Harmony2"

@@ -87,9 +87,14 @@ During a run the harness:
 | SmartASS: highlight tracks with the window closed | With the SmartASS window closed, an on-board mode change is still tracked, so a click (e.g. a part action) reverts the highlight to the mode SmartASS holds (`docs/MECHJEB_COVERAGE.md` §5.5). The window is reopened afterwards if it was open. |
 | No connection: click is refused | With `IsConnected` patched to false, a SmartASS click is refused and nothing is queued. 30 frames of Rendezvous engage give one refusal message (2.15.x throttle). |
 | Node Executor: click / on-board call | Execute one node is delayed. Execute all nodes from the physics step starts at once. |
+| Node Executor: executing, Stop is delayed | After Execute one node arrives, LightLag's Executing list holds it. A Stop arriving in ≈3 s (set on the row the way the flight computer's Stop does) leaves the executor running until then, then aborts it (`STOP NodeExecutor`), queues nothing more, and the row goes. |
+| Node Executor: Abort click / on-board Abort | MechJeb's Abort on a running executor is delayed ≈3 s; a second click while it's on its way queues nothing. An Abort from the physics step acts at once. |
 | Landing: click is delayed | Land somewhere is delayed ≈3 s, then the autopilot is running. |
+| Landing: Stop click is delayed | `StopLanding` on a running landing AP is delayed ≈3 s. |
 | Rendezvous AP: engage / disengage | 30 frames of `Users.Add(window)` (the 2.15.x OnGUI pattern) send exactly one command. `Remove` (2.15.x) and `Clear` (dev) disengage after the delay. |
 | Rendezvous AP: on-board stop / non-window user | A physics-step `Clear` and an `Add` from another module act at once. |
+| Rendezvous AP: executing, Stop disengages | The arrived engage is executing; its Stop disengages the AP only when it arrives, without queuing the `Users.Clear` again. |
+| SmartASS: executing ends on a new mode | PROGRADE executing is replaced by RETROGRADE when that arrives; an on-board OFF ends the row. |
 | Docking AP: engage + disengage | Same as Rendezvous, for the Docking AP. |
 | Docking AP: EndDocking / closing the window | The Bypass-wrapped stop paths act at once, from outside the physics step. |
 | Ascent AP: engage / disengage | Engage via `Users.Add(menu)`, disengage via `Remove` (2.15.x) and `Clear` (dev): each is delayed ≈3 s. The Ascent window may be open. |

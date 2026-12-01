@@ -10,8 +10,8 @@ namespace LightLagMechJeb
     /// LightLag and logs why it does nothing if LightLag is missing or its API doesn't match.
     ///
     /// LightLag returns an id for each queued command; this keeps token → id so the seams can ask
-    /// by token. LightLag doesn't wipe the controls without a link (an autopilot's output runs on
-    /// board), so an attitude hold keeps flying through a lost link with nothing added here. Its
+    /// by token. Without a link, LightLag lets an autopilot's on-board output reach the vessel (its
+    /// OnBoardControl), so an attitude hold or burn keeps flying with nothing added here. Its
     /// queued commands run in the physics step with <c>IsRunningCommand</c> true, so an action group
     /// bound to a MechJeb action isn't delayed twice (<see cref="BridgeCore.IsPlayerCommand"/>).
     /// </summary>

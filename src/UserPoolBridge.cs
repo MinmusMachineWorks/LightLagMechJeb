@@ -28,6 +28,9 @@ namespace LightLagMechJeb
     /// MechJeb 2.15.x windows re-issue Add/Remove from OnGUI every frame until Enabled changes, so
     /// an identical command still in LightLag's queue is swallowed rather than queued again.
     ///
+    /// An engage command stays in LightLag's Executing list while its autopilot is engaged
+    /// (<see cref="IsActive"/>); its Stop button disengages it after the delay (<see cref="Stop"/>).
+    ///
     /// Patched from <see cref="BridgeAddon"/>:
     ///   - AddPrefix    → prefix on UserPool.Add(object)
     ///   - RemovePrefix → prefix on UserPool.Remove(object)
@@ -142,7 +145,7 @@ namespace LightLagMechJeb
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Module = module, User = user, Action = action };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, module, user, action, label, verb)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, module, user, action, label, verb, vessel.id)))
                 {
                     _inFlight.Add(key, vessel.id, token);
                     if (delay >= 0.1)
@@ -223,6 +226,7 @@ namespace LightLagMechJeb
                     }
                 }
                 finally { BridgeCore.Bypass = false; }
+                BridgeCore.MarkLatest(module.Vessel.id, Slot(module.GetType().Name), token);
 
                 Debug.Log($"[LightLagMechJeb] EXEC {module.GetType().Name} {action} token={BridgeCore.Short(token)}" +
                           $" enabled={module.Enabled} | {BridgeCore.StateAtExec()}");
@@ -233,20 +237,38 @@ namespace LightLagMechJeb
             }
         }
 
+        private static string Slot(string moduleType) => "UserPool:" + moduleType;
+
+        /// <summary>LightLag's Executing list: the autopilot this engage command started is still engaged.</summary>
+        public static bool IsActive(ConfigNode data)
+        {
+            string type = data?.GetValue("UPModule");
+            return type != null && BridgeCore.Active(data, Slot(type), core => core.GetComputerModule(type)?.Enabled ?? false);
+        }
+
+        /// <summary>The Executing row's Stop, arrived: disengage the autopilot.</summary>
+        public static void Stop(ConfigNode data)
+        {
+            string type = data?.GetValue("UPModule");
+            BridgeCore.Stop(data, $"{type} disengage", core => core.GetComputerModule(type)?.Users.Clear());
+        }
+
         // ---- helpers -------------------------------------------------------
 
         private static ConfigNode BuildCommandNode(string token, ComputerModule module,
-                                                   object user, PoolAction action, string label, string verb)
+                                                   object user, PoolAction action, string label, string verb, Guid vesselId)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
                 token, $"MechJeb ({label})",
                 runType:    typeof(UserPoolBridge),
                 runMethod:  nameof(Run),
-                queueLabel: $"{label} → {verb}");
+                queueLabel: $"{label}: {verb}");
             // Persisted payload: enough to resolve module and user by type name after a reload.
             node.AddValue("UPModule", module.GetType().Name);
             node.AddValue("UPUser",   user?.GetType().Name ?? "");
             node.AddValue("UPAction", action.ToString());
+            if (action == PoolAction.Add)
+                BridgeCore.AddLasting(node, typeof(UserPoolBridge), vesselId, nameof(IsActive), nameof(Stop));
             return node;
         }
     }

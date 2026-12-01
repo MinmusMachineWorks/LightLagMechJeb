@@ -72,7 +72,7 @@ stick input still takes over, but late.
 |---|---|---|---|
 | SmartASS (all modes, incl. EXECUTE / advanced / surface angles) | Steering / stock SAS modes | `MechJebModuleSmartASS.Engage(bool)` (`:190`) | ✅ |
 | SmartASS via part action / action group (`Orbit Prograde`, … `Deactivate SmartACS`) | Steering | `MechJebCore.On*Action` → `EngageSmartASSOrbitalControl` → `Engage` (`MechJebCore.cs:110-132`) | ✅ delayed once, by LightLag's action group (§5.2) |
-| Attitude hold during signal loss | (LightLag leaves autopilot output alone) | Nothing needed: the hold keeps flying | — |
+| Attitude hold or burn during signal loss | (stock ignores a probe's controls at no signal with "Require Signal for Control" on) | Nothing here: LightLag's `OnBoardControl` lets on-board output through | — |
 | Attitude Adjustment (PID / tuning) | — (settings) | field edits | — |
 | Spinup controller | Roll input | Started only by the PSG autopilot (`AssertStart` `:81`), never directly by the player | — (internal) |
 
@@ -100,7 +100,7 @@ stick input still takes over, but late.
 | MechJeb feature | Replaces by hand | Player command (seam) | Status |
 |---|---|---|---|
 | Execute next node / all nodes (Maneuver Planner, Node Editor, Rendezvous Planner, toolbar menu) | Steering + throttle for the burn | `MechJebModuleNodeExecutor.ExecuteOneNode(obj)` (`:133`), `ExecuteAllNodes(obj)` (`:141`) | ✅ (player UI only; internal callers run locally, §5.1) |
-| Abort node execution | Throttle cut | `NodeExecutor.Abort()` (`:174`) | ⚠️ unpatched by design (MechJeb calls it internally) |
+| Abort node execution | Throttle cut | `NodeExecutor.Abort()` (`:174`) | ✅ while the executor runs (`AbortPrefix`); MechJeb's own aborts are physics-step and run locally. Not yet checked in game |
 | Create / edit / delete maneuver nodes (Planner, Node Editor, aerobrake nodes) | Node editing | `PlaceManeuverNode`, `RemoveSelf` | — (LightLag doesn't delay node editing) |
 | Node executor auto-warp | Time warp | `NodeUi.AutowarpToggle` | — |
 
@@ -120,7 +120,7 @@ stick input still takes over, but late.
 | MechJeb feature | Replaces by hand | Player command (seam) | Status |
 |---|---|---|---|
 | Land at target / land somewhere | Steering, throttle, staging, chutes, gear | `MechJebModuleLandingAutopilot.LandAtPositionTarget(obj)` (`:181`), `LandUntargeted(obj)` (`:214`); part actions `Land somewhere` / `Land at KSC` (`MechJebCore.cs:134-138`) | ✅ UI; part actions delayed once, by LightLag's action group (§5.2) |
-| Abort autoland | Throttle cut | `StopLanding()` (`:233`) | ⚠️ unpatched by design (called at touchdown) |
+| Abort autoland | Throttle cut | `StopLanding()` (`:233`) | ✅ while landing (`StopLandingPrefix`); the touchdown stop is physics-step and runs locally. Not yet checked in game |
 | Landing target pick / coordinates / site | — | `Core.Target.*` | — |
 | Landing autopilot deploys chutes / stages / extends gear | PAW deploy, staging, gear AG | Internal (`LandingAutopilot.cs:477, 496`) | — (on-board automation) |
 | Hoverslam / suicide burn | Steering, throttle | `MechJebModuleHoverslamAutopilot.ToggleEnabled()` (`:17`, via info-item action `HoverslamAutopilot.ToggleEnabled`) | ⬜ |
@@ -176,10 +176,10 @@ stick input still takes over, but late.
 
 | Bucket | Count | Items |
 |---|---|---|
-| ✅ Delayed | 4 seams | SmartASS `Engage`; NodeExecutor `ExecuteOneNode/AllNodes`; Landing `LandAtPositionTarget/LandUntargeted`; generic `UserPool.Add/Remove/Clear` (Rendezvous AP, Docking AP, Ascent AP, engage **and** disengage) |
+| ✅ Delayed | 4 seams | SmartASS `Engage`; NodeExecutor `ExecuteOneNode/AllNodes`, `Abort`; Landing `LandAtPositionTarget/LandUntargeted`, `StopLanding`; each started autopilot's Stop in LightLag's Executing list; generic `UserPool.Add/Remove/Clear` (Rendezvous AP, Docking AP, Ascent AP, engage **and** disengage) |
 | 🐞 Wrongly delayed | 0 | (§5.1–5.3 fixed; the §5.4 cancel bug is fixed too) |
 | ⬜ Clean gaps | ~11 | Timed launch, Hoverslam, Translatron mode + PANIC, SmartRCS, RCS balancer, Autostage + Autostage-once, Rover drive/stop, auto-deploy toggles, extend/retract all |
-| ⚠️ Needs design | — | Cancellations (`Abort`, `StopLanding`; `Users.Clear` is done for allowlisted modules); setpoint field writes (thrust limiters, Translatron speed, rover, ascent/docking settings); menu `Enabled` checkbox |
+| ⚠️ Needs design | — | Setpoint field writes (thrust limiters, Translatron speed, rover, ascent/docking settings); menu `Enabled` checkbox |
 | — Not delayed by design | — | Node planning/editing, warp, targeting, info/predictions/settings, on-board automation MechJeb runs after a command |
 
 ---

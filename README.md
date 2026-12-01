@@ -23,11 +23,17 @@ the way an on-board autopilot would.
 | MechJeb feature | Delayed commands | Not delayed |
 |---|---|---|
 | SmartASS | Every attitude button (`Engage`) | Mode tabs (ORBIT/SURFACE/…), since they only switch which buttons are shown |
-| Node Executor | Execute one node, Execute all nodes | Abort (MechJeb calls it internally; it also serves as the instant local cutoff) |
-| Landing Autopilot | Land at target, Land somewhere | Stop landing (MechJeb calls it internally at touchdown) |
+| Node Executor | Execute one node, Execute all nodes, Abort (while it runs) | MechJeb's own abort when a node is done or deleted |
+| Landing Autopilot | Land at target, Land somewhere, Abort autoland (while it runs) | MechJeb's own stop at touchdown |
 | Rendezvous Autopilot | Engage, Disengage | The autopilot stopping itself (arrived, failed) |
 | Docking Autopilot | Engage, Disengage | The autopilot stopping itself (docked, target lost); closing the 2.15.x Docking window |
 | Ascent Autopilot | Engage, Disengage (window buttons and the "Ascent AP toggle" part action) | The autopilot stopping itself (circularised); Abort timed launch (dev); the timed-launch countdown itself |
+
+A command that starts an autopilot (an attitude hold, a node burn, a landing, an engaged
+Rendezvous, Docking or Ascent AP) stays in the flight computer's **Executing** list after it
+arrives, for as long as the autopilot runs. Its **Stop** button sends a stop that takes the
+signal delay to arrive, like any command, and is refused with no signal. A newer command for the
+same autopilot replaces the row, and the row goes when the autopilot finishes or is turned off.
 
 Everything else in MechJeb still acts instantly. The full per-feature status is in
 [`docs/MECHJEB_COVERAGE.md`](docs/MECHJEB_COVERAGE.md). The design and roadmap are in
@@ -65,7 +71,7 @@ not the control loop.
    the intent, packages it as a command node via `LightLagAPI.QueueCommand`, and
    **suppresses** the immediate Engage.
 3. LightLag holds the command for the light-speed delay (it appears in LightLag's queue with
-   the label `SmartASS → PROGRADE`, etc.).
+   the label `SmartASS: PROGRADE`, etc.).
 4. When the command arrives, LightLag calls `SmartAssBridge.Run` back by reflection, which
    re-invokes the real `Engage` locally (guarded so the prefix lets that call through).
 
@@ -74,9 +80,11 @@ Rendezvous, Docking and Ascent share one generic seam on MechJeb's `UserPool`
 (`src/UserPoolBridge.cs`). Every seam is registered in `BridgeAddon.Start()`. Shared plumbing
 lives in `src/BridgeCore.cs`.
 
-LightLag doesn't wipe the controls without a link, so a running MechJeb program (SmartASS's
-attitude hold, a burn, a descent) keeps flying through a lost link, throttle included, as an
-on-board computer would. Only new commands need the link.
+Through a lost link, a running MechJeb program (SmartASS's attitude hold, a burn, a descent)
+keeps flying, throttle included, as an on-board computer would. With stock's "Require Signal for
+Control" on, that needs LightLag's on-board control (stock otherwise ignores a probe's own
+controls without a signal); with it off, stock's partial control lets it fly. Only new commands
+need the link.
 
 ## Building
 
@@ -147,7 +155,10 @@ LightLag, the mod loads and delays nothing.
 - Only player clicks are delayed. MechJeb's own internal calls (an autopilot starting its node
   burns, Hoverslam engaging SmartASS, PANIC, restoring SmartASS on load) and kOS scripts run
   locally.
-- **Cancellations aren't delayed.** Node Executor Abort and Stop Landing act instantly.
+- **Stops are delayed too.** MechJeb's Abort (Node Executor) and Abort autoland, and the
+  Executing row's Stop, arrive after the signal delay; there's no instant remote cutoff. An
+  Abort with nothing running acts at once (it does nothing); to stop a command still on its way,
+  use LightLag's Abort on its queue row.
 - **Persistence across save/load.** Each command node carries a small payload (`SATarget` +
   `SAResetPID`, `NEMode`, `LAMode`). If the in-memory pending map is lost on a reload, `Run`
   rebuilds the command against the fresh MechJeb module. Only the *mode* is persisted. The
@@ -162,8 +173,8 @@ LightLag, the mod loads and delays nothing.
 - **Telemetry is not delayed** — the MechJeb UI still shows live vessel state. Out of scope.
 - Commands are only accepted for the **active vessel**: LightLag needs a loaded vessel, and the
   seams only act on the active one.
-- **Through a lost link**, a running MechJeb program keeps full control, throttle included.
-  Not yet checked in real flight.
-- The test harness passes in game against LightLag (2026-11-26, MechJeb 2.15.4: 21 passed, the
-  no-connection test skipped). The no-connection test has since moved to a patched
-  `IsConnected` and hasn't been run in game yet. Real flight isn't checked yet.
+- **Through a lost link**, a running MechJeb program keeps full control, throttle included, with
+  "Require Signal for Control" on only through LightLag's on-board control (not yet checked in
+  game). A probe core out of power has no control at all, as in stock.
+- The test harness passes in game against LightLag 0.1.0 and DishNet 0.1.0 (2026-11-30,
+  MechJeb 2.15.4: 22 of 22, the no-connection test included). Real flight isn't checked yet.

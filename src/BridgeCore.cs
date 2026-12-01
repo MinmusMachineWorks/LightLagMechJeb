@@ -120,7 +120,8 @@ namespace LightLagMechJeb
         // ---- ConfigNode builder --------------------------------------------
         // The command node LightLagAPI.QueueCommand takes: LightLag calls
         // ReflectionType.ReflectionPopMethod(ConfigNode) with a copy of it when it runs, and shows
-        // QueueLabel in its flight computer (Executor if there's none). Each seam calls this and
+        // QueueLabel in its flight computer (Executor if there's none). A command that starts an
+        // autopilot adds AddLasting's keys. Each seam calls this and
         // then appends its own payload values (the params needed to reconstruct after a reload).
         // LightLag saves the node with the vessel, so it survives a reload.
         internal static ConfigNode BuildBaseNode(string token, string executor, Type runType, string runMethod, string queueLabel)
@@ -132,6 +133,145 @@ namespace LightLagMechJeb
             node.AddValue("QueueLabel",          queueLabel);
             node.AddValue("Token",               token);
             return node;
+        }
+
+        // ---- executing commands (LightLag's Executing list) ---------------------
+        // A command that starts an autopilot names IsActive and Stop methods in its node
+        // (ReflectionActiveMethod, ReflectionStopMethod). After it runs, LightLag keeps it in the
+        // flight computer's Executing list while IsActive returns true, and its Stop button sends a
+        // stop that calls Stop when it arrives. Both get only the node, so it carries the vessel id.
+        //
+        // A newer command for the same autopilot (a slot: SmartASS, node executor, landing, one per
+        // UserPool module) replaces the older one's row: only the latest token per vessel and slot
+        // is active. After a reload nothing is recorded, and the autopilot's state alone decides.
+
+        private static readonly Dictionary<(Guid, string), string> _latest = new Dictionary<(Guid, string), string>();
+
+        /// <summary>The command with <paramref name="token"/> ran: it's the one that owns <paramref name="slot"/> now.</summary>
+        internal static void MarkLatest(Guid vesselId, string slot, string token)
+        {
+            if (token != null) _latest[(vesselId, slot)] = token;
+        }
+
+        /// <summary>Adds the vessel id and the active and stop methods (on <paramref name="type"/>) to a command node.</summary>
+        internal static void AddLasting(ConfigNode node, Type type, Guid vesselId, string activeMethod, string stopMethod)
+        {
+            node.SetValue("VesselId", vesselId.ToString(), true);
+            node.AddValue("ReflectionActiveMethod", activeMethod);
+            node.AddValue("ReflectionStopMethod",   stopMethod);
+        }
+
+        /// <summary>The master MechJeb of the node's vessel (VesselId), or of the active vessel if it has none.</summary>
+        internal static MechJebCore CoreFor(ConfigNode data)
+        {
+            Vessel vessel = Guid.TryParse(data?.GetValue("VesselId"), out Guid id) ? FlightGlobals.FindVessel(id) : FlightGlobals.ActiveVessel;
+            return vessel != null && vessel.loaded ? vessel.GetMasterMechJeb() : null;
+        }
+
+        /// <summary>For an IsActive callback: this command still owns <paramref name="slot"/> and <paramref name="running"/> holds.</summary>
+        internal static bool Active(ConfigNode data, string slot, Func<MechJebCore, bool> running)
+        {
+            try
+            {
+                MechJebCore core = CoreFor(data);
+                if (core == null) return false;
+                string token = data.GetValue("Token");
+                if (_latest.TryGetValue((core.vessel.id, slot), out string latest) && latest != token) return false;
+                return running(core);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[LightLagMechJeb] {slot} IsActive error: " + e);
+                return false;
+            }
+        }
+
+        /// <summary>For a Stop callback: runs <paramref name="stop"/> on the node's MechJeb, undelayed (it has crossed the delay).</summary>
+        internal static void Stop(ConfigNode data, string what, Action<MechJebCore> stop)
+        {
+            MechJebCore core = CoreFor(data);
+            string token = data?.GetValue("Token");
+            if (core == null)
+            {
+                Debug.LogWarning($"[LightLagMechJeb] STOP ?? {what} token={Short(token)}: no MechJeb on the vessel; skipping");
+                return;
+            }
+            bool was = Bypass;
+            Bypass = true;
+            try { stop(core); }
+            finally { Bypass = was; }
+            Debug.Log($"[LightLagMechJeb] STOP {what} token={Short(token)} | {StateAtExec()}");
+        }
+
+        // ---- delayed stops (MechJeb's own Abort and Stop buttons) ---------------
+        // NodeExecutor.Abort and LandingAutopilot.StopLanding are also called by MechJeb on board
+        // (a node done or deleted, touchdown), always in the physics step, and by commands that
+        // fan out (Translatron PANIC), inside Bypass: IsPlayerCommand lets those through. A stop
+        // of an autopilot that isn't running does nothing, so it isn't delayed either.
+
+        /// <summary>
+        /// Prefix body for a player's stop of a running autopilot: queues it and returns false, or
+        /// returns true to let it run now.
+        /// </summary>
+        internal static bool InterceptStop(ComputerModule module, string what, string label, string executor,
+                                           Type runType, string runMethod, InFlightSet<ComputerModule> inFlight)
+        {
+            try
+            {
+                if (module == null || !module.Enabled) return true;
+                if (!IsPlayerCommand(what)) return true;
+
+                Vessel vessel = module.Vessel;
+                if (vessel == null || vessel != FlightGlobals.ActiveVessel || !NeedsDelay(vessel)) return true;
+                if (inFlight.Has(module)) return false; // already on its way
+
+                double delay = SafeDelay(vessel.id);
+                if (!IsConnected(delay))
+                {
+                    Message($"{label}: no connection, command not sent");
+                    Debug.Log($"[LightLagMechJeb] No connection (delay={delay}); {what} not sent.");
+                    return false;
+                }
+
+                string token = Guid.NewGuid().ToString("N");
+                ConfigNode node = BuildBaseNode(token, executor, runType, runMethod, label);
+                node.AddValue("VesselId", vessel.id.ToString());
+                if (!Queue(vessel.id, token, node)) return true;
+
+                inFlight.Add(module, vessel.id, token);
+                if (delay >= 0.1) Message($"{label} queued · signal delay {delay:F1}s");
+                Debug.Log($"[LightLagMechJeb] SCHED {what} delay={delay:F2}s token={Short(token)}");
+                return false;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[LightLagMechJeb] {what} intercept error, running locally: " + e);
+                return true;
+            }
+        }
+
+        /// <summary>Run body for a delayed stop: calls <paramref name="stop"/> on the node's MechJeb, undelayed.</summary>
+        internal static void RunStop(ConfigNode data, string what, InFlightSet<ComputerModule> inFlight, Action<MechJebCore> stop)
+        {
+            try
+            {
+                inFlight.Remove(data?.GetValue("Token"));
+                MechJebCore core = CoreFor(data);
+                if (core == null)
+                {
+                    Debug.LogWarning($"[LightLagMechJeb] EXEC ?? {what} token={Short(data?.GetValue("Token"))}: no MechJeb on the vessel; skipping");
+                    return;
+                }
+                bool was = Bypass;
+                Bypass = true;
+                try { stop(core); }
+                finally { Bypass = was; }
+                Debug.Log($"[LightLagMechJeb] EXEC {what} token={Short(data?.GetValue("Token"))} | {StateAtExec()}");
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[LightLagMechJeb] {what} run error: " + e);
+            }
         }
 
         // ---- UI helpers ----------------------------------------------------

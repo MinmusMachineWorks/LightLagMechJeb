@@ -37,11 +37,17 @@ namespace LightLagMechJeb.Tests
             new TestCase("No connection: click is refused",         NoConnectionRefused),
             new TestCase("Node Executor: click is delayed",         NodeClickDelayed),
             new TestCase("Node Executor: on-board call is instant", NodeInternalInstant),
+            new TestCase("Node Executor: executing, Stop is delayed", NodeExecutingStop),
+            new TestCase("Node Executor: Abort click is delayed",   NodeAbortDelayed),
+            new TestCase("Node Executor: on-board Abort is instant", NodeInternalAbortInstant),
             new TestCase("Landing: click is delayed",               LandingClickDelayed),
+            new TestCase("Landing: Stop click is delayed",          LandingStopDelayed),
             new TestCase("Rendezvous AP: engage is delayed (once)", RendezvousEngageDelayed),
             new TestCase("Rendezvous AP: disengage (Remove) is delayed", RendezvousRemoveDelayed),
             new TestCase("Rendezvous AP: disengage (Clear) is delayed",  RendezvousClearDelayed),
             new TestCase("Rendezvous AP: on-board stop is instant", RendezvousInternalStopInstant),
+            new TestCase("Rendezvous AP: executing, Stop disengages", RendezvousExecutingStop),
+            new TestCase("SmartASS: executing ends on a new mode",  SmartAssExecutingReplaced),
             new TestCase("Rendezvous AP: non-window user is instant", RendezvousNonWindowInstant),
             new TestCase("Docking AP: engage + disengage delayed",  DockingEngageDisengageDelayed),
             new TestCase("Docking AP: EndDocking is instant",       DockingEndDockingInstant),
@@ -68,6 +74,8 @@ namespace LightLagMechJeb.Tests
             ("MuMech.MechJebModuleNodeExecutor:ExecuteAllNodes", false),
             ("MuMech.MechJebModuleLandingAutopilot:LandAtPositionTarget", false),
             ("MuMech.MechJebModuleLandingAutopilot:LandUntargeted", false),
+            ("MuMech.MechJebModuleNodeExecutor:Abort", false),
+            ("MuMech.MechJebModuleLandingAutopilot:StopLanding", false),
             ("MuMech.MechJebModuleTranslatron:PanicSwitch", false),
             ("MuMech.MechJebModuleSmartASS:OnLoad", false),
             ("MuMech.UserPool:Add", false),
@@ -81,6 +89,9 @@ namespace LightLagMechJeb.Tests
             ("MuMech.MechJebModuleDockingGuidance:OnModuleDisabled", true),
             ("MuMech.MechJebModuleAscentMenu:AbortTimedLaunch", true),
             ("MuMech.MechJebModuleAscentSettings:DisableAscentModules", true),
+            ("MuMech.MechJebModuleAscentBaseAutopilot:OnModuleDisabled", true),
+            ("MuMech.MechJebModuleAscentClassicAutopilot:OnModuleDisabled", true),
+            ("MuMech.MechJebModuleTranslatron:StopOtherAutopilots", true),
         };
 
         private static MethodBase Resolve(string target)
@@ -180,6 +191,30 @@ namespace LightLagMechJeb.Tests
             finally { sass.Enabled = wasOpen; }
         }
 
+        // A newer SmartASS command takes over the Executing row from the older one.
+        private static IEnumerator SmartAssExecutingReplaced(Ctx c)
+        {
+            var sass = c.Module<MechJebModuleSmartASS>();
+            yield return PhysicsTicks(2);
+            sass.target = Target.PROGRADE;
+            sass.Engage();
+            yield return WaitUntil(() => sass.target == Target.PROGRADE, "SmartASS PROGRADE to arrive");
+            yield return PhysicsTicks(2);
+            Check(c.Executing().Count == 1, $"expected PROGRADE executing, got {c.Executing().Count} rows");
+
+            sass.target = Target.RETROGRADE;
+            sass.Engage();
+            yield return WaitUntil(() => sass.target == Target.RETROGRADE, "SmartASS RETROGRADE to arrive");
+            yield return PhysicsTicks(2);
+            List<object> executing = c.Executing();
+            Check(executing.Count == 1 && c.Mod.Label(executing[0]) == "SmartASS: RETROGRADE",
+                  $"expected only RETROGRADE executing, got {string.Join(", ", executing.Select(c.Mod.Label).ToArray())}");
+
+            yield return Physics(() => { sass.target = Target.OFF; sass.Engage(); }); // on board
+            yield return PhysicsTicks(2);
+            Check(c.Executing().Count == 0, "SmartASS row still executing after SmartASS was switched off on board");
+        }
+
         // ---- no connection -----------------------------------------------------
 
         private static IEnumerator NoConnectionRefused(Ctx c)
@@ -238,7 +273,83 @@ namespace LightLagMechJeb.Tests
             c.CheckLog("NodeExecutor ALL_NODES: internal call", mark, 1, "on-board call");
         }
 
+        // An executed command stays in LightLag's Executing list while the executor runs; the
+        // flight computer's Stop aborts it when it arrives, not before.
+        private static IEnumerator NodeExecutingStop(Ctx c)
+        {
+            yield return c.AddNode();
+            int mark = c.Mark();
+            c.Core.Node.ExecuteOneNode(c);
+            yield return WaitUntil(() => c.Core.Node.Enabled, "node executor to start");
+            yield return PhysicsTicks(2);
+
+            List<object> executing = c.Executing();
+            Check(executing.Count == 1, $"expected 1 LightLagMechJeb command executing, got {executing.Count}");
+            Check(c.Mod.Label(executing[0]) == "Node Executor: Execute One Node", $"executing row is '{c.Mod.Label(executing[0])}'");
+
+            double sent = UT;
+            c.Mod.Stop(executing[0], TestDelay);
+            yield return PhysicsTicks(10);
+            Check(c.Core.Node.Enabled, "node executor stopped before the Stop arrived");
+
+            yield return WaitUntil(() => c.Count("STOP NodeExecutor", mark) > 0, "the Stop to arrive");
+            CheckDelayed(sent, "Stop");
+            Check(!c.Core.Node.Enabled, "node executor still running after the Stop arrived");
+            c.CheckLog("SCHED", mark, 1, "the Stop's own Abort must not be queued again");
+            yield return PhysicsTicks(2);
+            Check(c.Executing().Count == 0, "the command is still in the Executing list after its Stop");
+        }
+
+        // MechJeb's Abort button on a running executor is a command: it travels with the delay.
+        private static IEnumerator NodeAbortDelayed(Ctx c)
+        {
+            yield return c.AddNode();
+            yield return Physics(() => c.Core.Node.ExecuteOneNode(c));
+            Check(c.Core.Node.Enabled, "on-board ExecuteOneNode didn't start the executor");
+
+            int mark = c.Mark();
+            double sent = UT;
+            c.Core.Node.Abort();
+            c.Core.Node.Abort(); // a second click while the first is on its way goes nowhere
+
+            c.CheckLog("SCHED NodeExecutor Abort", mark, 1, "two Abort clicks");
+            Check(c.QueuedCount == 1, $"expected 1 bridge command in the delay queue, got {c.QueuedCount}");
+            Check(c.Core.Node.Enabled, "node executor aborted before the command arrived");
+            yield return WaitUntil(() => c.Count("EXEC NodeExecutor Abort", mark) > 0, "Abort EXEC");
+            CheckDelayed(sent, "Abort");
+            Check(!c.Core.Node.Enabled, "node executor still running after the Abort arrived");
+        }
+
+        // MechJeb aborts on board when a node is done or deleted, in the physics step.
+        private static IEnumerator NodeInternalAbortInstant(Ctx c)
+        {
+            yield return c.AddNode();
+            yield return Physics(() => c.Core.Node.ExecuteOneNode(c));
+            int mark = c.Mark();
+            yield return Physics(() => c.Core.Node.Abort());
+
+            Check(!c.Core.Node.Enabled, "node executor still running right after an on-board Abort");
+            c.CheckLog("SCHED", mark, 0, "on-board Abort");
+            c.CheckLog("NodeExecutor Abort: internal call", mark, 1, "on-board Abort");
+        }
+
         // ---- landing -----------------------------------------------------------
+
+        private static IEnumerator LandingStopDelayed(Ctx c)
+        {
+            yield return Physics(() => c.Core.Landing.LandUntargeted(c));
+            Check(c.Core.Landing.Enabled, "on-board LandUntargeted didn't start the landing autopilot");
+
+            int mark = c.Mark();
+            double sent = UT;
+            c.Core.Landing.StopLanding();
+
+            c.CheckLog("SCHED Landing Stop", mark, 1, "click");
+            Check(c.Core.Landing.Enabled, "landing autopilot stopped before the command arrived");
+            yield return WaitUntil(() => c.Count("EXEC Landing Stop", mark) > 0, "Stop EXEC");
+            CheckDelayed(sent, "Stop landing");
+            Check(!c.Core.Landing.Enabled, "landing autopilot still running after the Stop arrived");
+        }
 
         private static IEnumerator LandingClickDelayed(Ctx c)
         {
@@ -340,6 +451,25 @@ namespace LightLagMechJeb.Tests
             Check(!ap.Enabled, "on-board Clear didn't disengage the Rendezvous AP at once");
             c.CheckLog("SCHED", mark, 0, "on-board stop");
             Check(c.QueuedCount == 0, "on-board stop put a command in the delay queue");
+        }
+
+        private static IEnumerator RendezvousExecutingStop(Ctx c)
+        {
+            var ap = c.Module<MechJebModuleRendezvousAutopilot>();
+            var w  = c.Window(RdvWindow, "Rendezvous Autopilot");
+            int mark = c.Mark();
+            yield return ClickEveryFrame(() => ap.Enabled, () => ap.Users.Add(w));
+            yield return WaitUntil(() => ap.Enabled, "Rendezvous AP to engage");
+            yield return PhysicsTicks(2);
+
+            List<object> executing = c.Executing();
+            Check(executing.Count == 1, $"expected 1 LightLagMechJeb command executing, got {executing.Count}");
+            c.Mod.Stop(executing[0], TestDelay);
+            yield return PhysicsTicks(10);
+            Check(ap.Enabled, "Rendezvous AP disengaged before the Stop arrived");
+            yield return WaitUntil(() => !ap.Enabled, "the Stop to disengage the Rendezvous AP");
+            c.CheckLog("STOP MechJebModuleRendezvousAutopilot disengage", mark, 1, "Stop");
+            c.CheckLog("SCHED", mark, 1, "the Stop's own Users.Clear must not be queued");
         }
 
         private static IEnumerator RendezvousNonWindowInstant(Ctx c)

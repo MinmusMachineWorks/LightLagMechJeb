@@ -54,11 +54,12 @@ Also:
 ```
 src/BridgeAddon.cs          bootstrap: applies every Harmony patch, each isolated in try/catch
 src/BridgeCore.cs           shared plumbing: Bypass guard, delay helpers (through LightLagLink),
-                            module resolution, command-node builder, queue check, InFlightSet<T>
+                            module resolution, command-node builder, queue check, InFlightSet<T>,
+                            executing commands (AddLasting, Active, Stop) and delayed stops (InterceptStop, RunStop)
 src/LightLagLink.cs         LightLag's API by reflection: availability, delay, queue, token → command id
 src/SmartAssBridge.cs       seam: SmartASS Engage + UI highlight hold
-src/NodeExecutorBridge.cs   seam: ExecuteOneNode / ExecuteAllNodes
-src/LandingBridge.cs        seam: LandAtPositionTarget / LandUntargeted
+src/NodeExecutorBridge.cs   seam: ExecuteOneNode / ExecuteAllNodes / Abort
+src/LandingBridge.cs        seam: LandAtPositionTarget / LandUntargeted / StopLanding
 src/UserPoolBridge.cs       generic seam: UserPool.Add/Remove/Clear for allowlisted autopilots (Rendezvous, Docking, Ascent)
 docs/COMMAND_DELAY_PLAN.md  design + patterns + roadmap
 docs/MECHJEB_COVERAGE.md    coverage matrix: every MechJeb feature vs. LightLag delay, with status
@@ -83,6 +84,8 @@ Follow plan doc §6 and copy the shape of an existing seam:
 3. `public static void Run(ConfigNode)` (it must be public: LightLag calls it by reflection).
    Queue with `BridgeCore.Queue`, never LightLag's API directly.
    Re-invoke the real method inside `Bypass = true` / `finally Bypass = false`, then return `false`.
+   If the command starts something lasting, add `BridgeCore.AddLasting`'s keys with public static
+   `IsActive(ConfigNode)` and `Stop(ConfigNode)`, and call `BridgeCore.MarkLatest` in `Run`.
 4. Register it in `BridgeAddon.Start()`.
 5. Add a click test and an on-board test to the harness (`tests/README.md`, "Adding a test").
 6. **Update the docs (Rule #1).**

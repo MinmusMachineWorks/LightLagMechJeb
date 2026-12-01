@@ -11,14 +11,22 @@ namespace LightLagMechJeb
     /// Patched from <see cref="BridgeAddon"/>:
     ///   - LandAtPositionTargetPrefix → prefix on MechJebModuleLandingAutopilot.LandAtPositionTarget
     ///   - LandUntargetedPrefix       → prefix on MechJebModuleLandingAutopilot.LandUntargeted
-    /// StopLanding is deliberately not patched (see below).
+    ///   - StopLandingPrefix          → prefix on MechJebModuleLandingAutopilot.StopLanding
+    ///
+    /// A landing command stays in LightLag's Executing list while the autopilot runs
+    /// (<see cref="IsActive"/>); its Stop button stops it after the delay (<see cref="Stop"/>).
+    /// The player's own Stop (MechJeb's Abort autoland) is delayed too, when the autopilot is
+    /// running. MechJeb's on-board stops (touchdown) run in the physics step and aren't.
     /// </summary>
     public static class LandingBridge
     {
         private const string Executor = "MechJeb (Landing Autopilot)";
 
-        // StopLanding() is not patched: MechJeb calls it internally at touchdown, so
-        // intercepting it would queue a Stop after the vessel has already landed.
+        private const string Slot = "Landing";
+
+        // Stops in LightLag's queue per landing autopilot.
+        private static readonly InFlightSet<ComputerModule> _stops = new InFlightSet<ComputerModule>(null);
+
         private enum LandMode { AT_TARGET, UNTARGETED }
 
         private sealed class Pending
@@ -37,6 +45,10 @@ namespace LightLagMechJeb
 
         internal static bool LandUntargetedPrefix(MechJebModuleLandingAutopilot __instance, object controller)
             => OnLand(__instance, LandMode.UNTARGETED);
+
+        internal static bool StopLandingPrefix(MechJebModuleLandingAutopilot __instance)
+            => BridgeCore.InterceptStop(__instance, "Landing Stop", "Landing: Stop", Executor,
+                                        typeof(LandingBridge), nameof(RunStop), _stops);
 
         // ---- command interception ------------------------------------------
 
@@ -60,7 +72,7 @@ namespace LightLagMechJeb
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Instance = instance, Mode = mode };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, mode)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, mode, vessel.id)))
                 {
                     if (delay >= 0.1)
                         BridgeCore.Message($"Landing AP: {ModeLabel(mode)} queued · signal delay {delay:F1}s");
@@ -129,6 +141,7 @@ namespace LightLagMechJeb
                     }
                 }
                 finally { BridgeCore.Bypass = false; }
+                BridgeCore.MarkLatest(landing.Vessel.id, Slot, token);
 
                 Debug.Log($"[LightLagMechJeb] Landing EXEC {mode} token={BridgeCore.Short(token)} | {BridgeCore.StateAtExec()}");
             }
@@ -138,16 +151,29 @@ namespace LightLagMechJeb
             }
         }
 
+        /// <summary>LightLag's Executing list: the landing this command started is still flying.</summary>
+        public static bool IsActive(ConfigNode data) =>
+            BridgeCore.Active(data, Slot, core => core.GetComputerModule<MechJebModuleLandingAutopilot>()?.Enabled ?? false);
+
+        /// <summary>The Executing row's Stop, arrived: stop the landing autopilot.</summary>
+        public static void Stop(ConfigNode data) =>
+            BridgeCore.Stop(data, "Landing", core => core.GetComputerModule<MechJebModuleLandingAutopilot>()?.StopLanding());
+
+        /// <summary>The player's Stop, arrived.</summary>
+        public static void RunStop(ConfigNode data) =>
+            BridgeCore.RunStop(data, "Landing Stop", _stops, core => core.GetComputerModule<MechJebModuleLandingAutopilot>()?.StopLanding());
+
         // ---- helpers -------------------------------------------------------
 
-        private static ConfigNode BuildCommandNode(string token, LandMode mode)
+        private static ConfigNode BuildCommandNode(string token, LandMode mode, Guid vesselId)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
                 token, Executor,
                 runType:    typeof(LandingBridge),
                 runMethod:  nameof(Run),
-                queueLabel: $"Landing → {ModeLabel(mode)}");
+                queueLabel: $"Landing: {ModeLabel(mode)}");
             node.AddValue("LAMode", mode.ToString());
+            BridgeCore.AddLasting(node, typeof(LandingBridge), vesselId, nameof(IsActive), nameof(Stop));
             return node;
         }
 

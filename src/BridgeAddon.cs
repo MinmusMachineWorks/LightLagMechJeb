@@ -24,20 +24,23 @@ namespace LightLagMechJeb
             Patch(harmony, "MuMech.MechJebCore:FixedUpdate",
                   postfix: H(typeof(SmartAssBridge),  nameof(SmartAssBridge.TrackPostfix)));
 
-            // Node executor: delay activation only. Abort() is intentionally not patched —
-            // MechJeb calls it internally when nodes are consumed or deleted, and those
-            // internal calls must not be queued. The instant local abort is the §8 cutoff.
+            // Node executor: delay execute, and the player's Abort of a running executor. MechJeb's
+            // own aborts (node done or deleted) run in the physics step and pass straight through.
             Patch(harmony, "MuMech.MechJebModuleNodeExecutor:ExecuteOneNode",
                   prefix: H(typeof(NodeExecutorBridge), nameof(NodeExecutorBridge.ExecuteOneNodePrefix)));
             Patch(harmony, "MuMech.MechJebModuleNodeExecutor:ExecuteAllNodes",
                   prefix: H(typeof(NodeExecutorBridge), nameof(NodeExecutorBridge.ExecuteAllNodesPrefix)));
+            Patch(harmony, "MuMech.MechJebModuleNodeExecutor:Abort",
+                  prefix: H(typeof(NodeExecutorBridge), nameof(NodeExecutorBridge.AbortPrefix)));
 
-            // Landing autopilot: delay activation only. StopLanding() is intentionally not
-            // patched — MechJeb calls it internally at touchdown, same issue as Abort above.
+            // Landing autopilot: delay landing, and the player's stop of a running landing.
+            // MechJeb's own stop at touchdown runs in the physics step and passes straight through.
             Patch(harmony, "MuMech.MechJebModuleLandingAutopilot:LandAtPositionTarget",
                   prefix: H(typeof(LandingBridge), nameof(LandingBridge.LandAtPositionTargetPrefix)));
             Patch(harmony, "MuMech.MechJebModuleLandingAutopilot:LandUntargeted",
                   prefix: H(typeof(LandingBridge), nameof(LandingBridge.LandUntargetedPrefix)));
+            Patch(harmony, "MuMech.MechJebModuleLandingAutopilot:StopLanding",
+                  prefix: H(typeof(LandingBridge), nameof(LandingBridge.StopLandingPrefix)));
 
             // Commands that run other patched commands internally: the whole thing is one
             // command (or no command at all), so its sub-calls must not be delayed separately.
@@ -68,8 +71,8 @@ namespace LightLagMechJeb
             Patch(harmony, AccessTools.DeclaredMethod(typeof(MuMech.UserPool), "Clear", Type.EmptyTypes),
                   "MuMech.UserPool:Clear", prefix: H(typeof(UserPoolBridge), nameof(UserPoolBridge.ClearPrefix)));
 
-            // Internal stop paths for the UserPool-seam autopilots that can run outside the
-            // physics step. Their Users.Clear/Remove is on-board, never a player command.
+            // Internal stop paths that can run outside the physics step: their Users.Clear/Remove,
+            // Abort and StopLanding calls are on-board, never a player command.
             // Names differ between MechJeb versions; missing ones are logged and skipped.
             foreach (string stop in new[]
                      {
@@ -86,6 +89,11 @@ namespace LightLagMechJeb
                          // with Users.Clear(); 2.15.x sets Enabled directly, so there the wrapper
                          // changes nothing.
                          "MuMech.MechJebModuleAscentSettings:DisableAscentModules",
+                         // An ascent autopilot turning off aborts the circularization node it placed.
+                         "MuMech.MechJebModuleAscentBaseAutopilot:OnModuleDisabled",   // 2.15.x
+                         "MuMech.MechJebModuleAscentClassicAutopilot:OnModuleDisabled", // dev
+                         // dev: PANIC's helper that stops the landing AP and node executor.
+                         "MuMech.MechJebModuleTranslatron:StopOtherAutopilots",
                      })
                 Patch(harmony, stop, prefix: bypassPrefix, finalizer: bypassFinalizer);
 

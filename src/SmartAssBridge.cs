@@ -18,11 +18,14 @@ namespace LightLagMechJeb
     ///   - TrackPostfix  → postfix on MechJebCore.FixedUpdate
     ///
     /// An attitude hold that has already arrived keeps flying through a lost link: LightLag
-    /// doesn't wipe an on-board autopilot's output.
+    /// lets an on-board autopilot's output reach the vessel. A mode other than OFF stays in
+    /// LightLag's Executing list while SmartASS holds it (<see cref="IsActive"/>); its Stop button
+    /// switches SmartASS off after the delay (<see cref="Stop"/>).
     /// </summary>
     public static class SmartAssBridge
     {
         private const string Executor = "MechJeb (SmartASS)";
+        private const string Slot = "SmartASS";
 
         // ---- seam-specific state -------------------------------------------
 
@@ -88,7 +91,7 @@ namespace LightLagMechJeb
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Instance = instance, Target = requested, ResetPID = resetPID };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, requested, resetPID)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, requested, resetPID, vessel.id)))
                 {
                     _inFlight.Add(instance, vessel.id, token);
                     RevertHighlight(instance, committed);
@@ -165,6 +168,7 @@ namespace LightLagMechJeb
                 try { sass.Engage(resetPID); }
                 finally { BridgeCore.Bypass = false; }
                 _inFlight.Remove(token);
+                BridgeCore.MarkLatest(sass.Vessel.id, Slot, token);
 
                 string src = reconstructed ? " (reconstructed)" : "";
                 bool attEnabled = sass.Core?.Attitude?.Enabled ?? false;
@@ -180,6 +184,26 @@ namespace LightLagMechJeb
             }
         }
 
+        /// <summary>LightLag's Executing list: SmartASS still holds the mode this command set.</summary>
+        public static bool IsActive(ConfigNode data)
+        {
+            string targetStr = data?.GetValue("SATarget");
+            if (targetStr == null) return false;
+            var target = (MechJebModuleSmartASS.Target)int.Parse(targetStr);
+            return BridgeCore.Active(data, Slot, core => core.GetComputerModule<MechJebModuleSmartASS>()?.target == target);
+        }
+
+        /// <summary>The Executing row's Stop, arrived: switch SmartASS off.</summary>
+        public static void Stop(ConfigNode data) =>
+            BridgeCore.Stop(data, "SmartASS OFF", core =>
+            {
+                MechJebModuleSmartASS sass = core.GetComputerModule<MechJebModuleSmartASS>();
+                if (sass == null) return;
+                sass.target = MechJebModuleSmartASS.Target.OFF;
+                _committed[sass] = sass.target;
+                sass.Engage();
+            });
+
         // ---- helpers -------------------------------------------------------
 
         private static void RevertHighlight(MechJebModuleSmartASS instance, MechJebModuleSmartASS.Target committed)
@@ -188,16 +212,18 @@ namespace LightLagMechJeb
         }
 
         private static ConfigNode BuildCommandNode(string token,
-                                                    MechJebModuleSmartASS.Target target, bool resetPID)
+                                                    MechJebModuleSmartASS.Target target, bool resetPID, Guid vesselId)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
                 token, Executor,
                 runType:    typeof(SmartAssBridge),
                 runMethod:  nameof(Run),
-                queueLabel: $"SmartASS → {target}");
+                queueLabel: $"SmartASS: {target}");
             // Persisted payload — enough to reconstruct the action after a reload.
             node.AddValue("SATarget",   (int)target);
             node.AddValue("SAResetPID", resetPID.ToString());
+            if (target != MechJebModuleSmartASS.Target.OFF)
+                BridgeCore.AddLasting(node, typeof(SmartAssBridge), vesselId, nameof(IsActive), nameof(Stop));
             return node;
         }
 

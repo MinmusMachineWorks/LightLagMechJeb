@@ -132,7 +132,8 @@ and its status. Update that file, not this one, when coverage changes.
 4. **`Run`**: rebuild params, set `_bypass`, re-invoke the real method, update UI/committed
    state, clear in-flight.
 5. **Cancellation** (`StopLanding`, `Abort`, disable) is *also* a command — delay it too
-   (except the emergency local cutoff, §8).
+   (§8). A command that starts a lasting program adds `BridgeCore.AddLasting`'s keys, so it
+   shows in LightLag's Executing list with a delayed Stop.
 6. Add the seam to `BridgeAddon` / annotate the patch class.
 
 ---
@@ -160,16 +161,28 @@ A running program's parameter changes are **new delayed commands**, not free loc
   setpoints (§7) need to serialize them too.
 - **Signal-loss policy (⚠️ not wired).** If the link drops while a program runs, should the
   onboard program keep flying (it's local) or cut out? The "computer on board" model says it
-  keeps running, which is what LightLag does: it leaves an autopilot's `OnFlyByWire` output
-  alone, so attitude *and* throttle keep going without a link (not yet checked in real flight). MechJeb exposes
+  keeps running. LightLag leaves an autopilot's `OnFlyByWire` output alone, and with "Require
+  Signal for Control" on its on-board control (`OnBoardControl`) makes stock pass that output
+  to the parts and engines, which stock skips at control level NONE, so attitude *and* throttle
+  keep going without a link (found broken in game 2026-11-30 before that; fix not yet checked). MechJeb exposes
   `MechJebCore.DeactivateControl` (`MechJebCore.cs:73`) for an emergency local cutoff; decide
   and wire a policy. This is the one place an *instant* (undelayed) action is correct.
-- **Cancellation delay (⚠️ open).** Deactivations should take the same light-speed time to
-  arrive (an instant remote abort breaks the fiction), except for the emergency cutoff. But
-  `NodeExecutor.Abort()` and `LandingAutopilot.StopLanding()` are also called *internally* by
-  MechJeb (node consumed, touchdown), so a plain prefix would queue those too. They are currently
-  unpatched (instant). Delaying them needs a seam that only catches the UI call (e.g. patch the
-  window's button handler, or check the caller).
+- **Cancellation delay (✅ decided: delayed).** Deactivations take the same light-speed time to
+  arrive. `NodeExecutor.Abort()` and `LandingAutopilot.StopLanding()` are prefixed
+  (`BridgeCore.InterceptStop`): MechJeb's own calls (node consumed or deleted, touchdown) run in
+  the physics step, and fan-out commands (PANIC and its dev helper `StopOtherAutopilots`, an
+  ascent autopilot aborting its circularization node in `OnModuleDisabled`) are Bypass-wrapped,
+  so `IsPlayerCommand` lets them through. A stop of an autopilot that isn't running does nothing
+  and isn't delayed (dev's Land somewhere calls `StopLanding` first). Disengage through the
+  `UserPool` seam was already delayed.
+- **Executing commands (✅).** LightLag's API keeps a command whose node names
+  `ReflectionActiveMethod` in the flight computer's Executing list while that method returns
+  true, with a Stop button (`ReflectionStopMethod`) whose stop travels with the delay. Each seam
+  names `IsActive` and `Stop` (`BridgeCore.AddLasting`; the node carries `VesselId`): the node
+  executor and landing AP while `Enabled`, an engaged `UserPool` autopilot while `Enabled`, and a
+  SmartASS mode other than OFF while SmartASS holds it. Only the latest command per vessel and
+  autopilot counts as active (`BridgeCore.MarkLatest`), so a new mode or a re-engage replaces the
+  row. Stop calls the same method as MechJeb's own stop, inside Bypass.
 - **Parameter marshalling.** Rich params (Vector3d target coords, quaternions) → prefer
   stashing the live object by token for the in-memory path; serialize to strings only for the
   persistence path.
@@ -184,8 +197,8 @@ A running program's parameter changes are **new delayed commands**, not free loc
 
 ## 9. Suggested rollout order
 
-1. ~~**Landing autopilot**~~ ✅ activation done (cancellation open, see §8).
-2. ~~**NodeExecutor**~~ ✅ activation done (cancellation open, see §8).
+1. ~~**Landing autopilot**~~ ✅ activation and stop (§8).
+2. ~~**NodeExecutor**~~ ✅ activation and abort (§8).
 3. ~~**Ascent autopilot**~~ ✅ engage + disengage, window and toggle action (generic `UserPool`
    seam). Timed launch is still a gap.
 4. **Persistence (§8)**: basic mode-only payloads done ✅. Extend to setpoints as seams grow.

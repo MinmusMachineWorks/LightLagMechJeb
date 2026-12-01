@@ -117,6 +117,9 @@ namespace LightLagMechJeb.Tests
 
         internal int QueuedCount => Queued().Count;
 
+        /// <summary>LightLagMechJeb's commands in LightLag's Executing list.</summary>
+        internal List<object> Executing() => Mod.Executing(Vessel);
+
         /// <summary>Sets the manual extra delay so new commands take <paramref name="seconds"/>.</summary>
         internal void SetCommandDelay(double seconds)
         {

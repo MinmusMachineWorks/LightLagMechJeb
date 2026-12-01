@@ -11,15 +11,22 @@ namespace LightLagMechJeb
     /// Patched from <see cref="BridgeAddon"/>:
     ///   - ExecuteOneNodePrefix  → prefix on MechJebModuleNodeExecutor.ExecuteOneNode
     ///   - ExecuteAllNodesPrefix → prefix on MechJebModuleNodeExecutor.ExecuteAllNodes
-    /// Abort is deliberately not patched (see below).
+    ///   - AbortPrefix           → prefix on MechJebModuleNodeExecutor.Abort
+    ///
+    /// An execute command stays in LightLag's Executing list while the executor runs
+    /// (<see cref="IsActive"/>); its Stop button aborts it after the delay (<see cref="Stop"/>).
+    /// The player's own Abort (MechJeb's buttons) is delayed too, when the executor is running.
+    /// MechJeb's on-board aborts (node done or deleted) run in the physics step and aren't.
     /// </summary>
     public static class NodeExecutorBridge
     {
         private const string Executor = "MechJeb (Node Executor)";
 
-        // Abort() is not patched: MechJeb calls it internally when nodes are consumed or
-        // deleted, and blocking those calls would leave the executor stuck in a running state.
-        // Per §8 of the design doc, instant local abort is the intended emergency cutoff.
+        private const string Slot = "NodeExecutor";
+
+        // Aborts in LightLag's queue per executor.
+        private static readonly InFlightSet<ComputerModule> _aborts = new InFlightSet<ComputerModule>(null);
+
         private enum ExecMode { ONE_NODE, ALL_NODES }
 
         private sealed class Pending
@@ -38,6 +45,10 @@ namespace LightLagMechJeb
 
         internal static bool ExecuteAllNodesPrefix(MechJebModuleNodeExecutor __instance, object controller)
             => OnExecute(__instance, ExecMode.ALL_NODES);
+
+        internal static bool AbortPrefix(MechJebModuleNodeExecutor __instance)
+            => BridgeCore.InterceptStop(__instance, "NodeExecutor Abort", "Node Executor: Abort", Executor,
+                                        typeof(NodeExecutorBridge), nameof(RunAbort), _aborts);
 
         // ---- command interception ------------------------------------------
 
@@ -61,7 +72,7 @@ namespace LightLagMechJeb
                 string token = Guid.NewGuid().ToString("N");
                 _pending[token] = new Pending { Instance = instance, Mode = mode };
 
-                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, mode)))
+                if (BridgeCore.Queue(vessel.id, token, BuildCommandNode(token, mode, vessel.id)))
                 {
                     if (delay >= 0.1)
                         BridgeCore.Message($"Node Executor: {ModeLabel(mode)} queued · signal delay {delay:F1}s");
@@ -139,6 +150,7 @@ namespace LightLagMechJeb
                     }
                 }
                 finally { BridgeCore.Bypass = false; }
+                BridgeCore.MarkLatest(executor.Vessel.id, Slot, token);
 
                 Debug.Log($"[LightLagMechJeb] NodeExecutor EXEC {mode} token={BridgeCore.Short(token)} | {BridgeCore.StateAtExec()}");
             }
@@ -148,16 +160,27 @@ namespace LightLagMechJeb
             }
         }
 
+        /// <summary>LightLag's Executing list: the executor this command started is still running.</summary>
+        public static bool IsActive(ConfigNode data) => BridgeCore.Active(data, Slot, core => core.Node.Enabled);
+
+        /// <summary>The Executing row's Stop, arrived: abort the executor.</summary>
+        public static void Stop(ConfigNode data) => BridgeCore.Stop(data, "NodeExecutor", core => core.Node.Abort());
+
+        /// <summary>The player's Abort, arrived.</summary>
+        public static void RunAbort(ConfigNode data) =>
+            BridgeCore.RunStop(data, "NodeExecutor Abort", _aborts, core => core.Node.Abort());
+
         // ---- helpers -------------------------------------------------------
 
-        private static ConfigNode BuildCommandNode(string token, ExecMode mode)
+        private static ConfigNode BuildCommandNode(string token, ExecMode mode, Guid vesselId)
         {
             ConfigNode node = BridgeCore.BuildBaseNode(
                 token, Executor,
                 runType:    typeof(NodeExecutorBridge),
                 runMethod:  nameof(Run),
-                queueLabel: $"Node Executor → {ModeLabel(mode)}");
+                queueLabel: $"Node Executor: {ModeLabel(mode)}");
             node.AddValue("NEMode", mode.ToString());
+            BridgeCore.AddLasting(node, typeof(NodeExecutorBridge), vesselId, nameof(IsActive), nameof(Stop));
             return node;
         }
 
