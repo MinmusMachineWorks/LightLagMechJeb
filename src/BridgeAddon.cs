@@ -113,6 +113,9 @@ namespace LightLagMechJeb
                 Debug.LogError($"[LightLagMechJeb] failed to resolve {target} (skipped): {e.Message}");
                 return;
             }
+            // Inherited only: this MechJeb's type doesn't declare it (a 2.15.x-only override, say),
+            // so there's nothing of that type's own to patch.
+            if (method != null && method.DeclaringType != method.ReflectedType) method = null;
             Patch(harmony, method, target, prefix, postfix, finalizer);
         }
 
@@ -123,7 +126,7 @@ namespace LightLagMechJeb
             {
                 if (method == null)
                 {
-                    Debug.LogWarning($"[LightLagMechJeb] patch target not found (skipped): {target}");
+                    Debug.LogWarning($"[LightLagMechJeb] patch target not in this MechJeb (skipped): {target}");
                     return;
                 }
                 harmony.Patch(method, prefix: prefix, postfix: postfix, finalizer: finalizer);

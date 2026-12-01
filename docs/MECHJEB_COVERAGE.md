@@ -8,7 +8,8 @@ Keep it current (see `AGENTS.md`, Rule #1).
 
 Sources:
 - MechJeb2 `dev` @ `ef540816` (`dev-2.16.0.0-2118`, the new `MechJeb2.UI` KodeWindow UI).
-- MechJeb2 `2.15.4.0` tag (what the Testing instance runs, old IMGUI windows).
+- MechJeb2 `2.15.4.0` tag (the CKAN release, old IMGUI windows). The Testing instance runs the
+  dev build `dev-2.16.0.0-2166` (the new UI) since 2026-11-30.
 - LightLag (`../LightLag`), whose own `docs/COVERAGE.md` is the full list of what it delays.
 
 Line numbers are against `dev` unless marked *2.15.4*.
@@ -299,5 +300,5 @@ highlight tracks with the window closed" covers it.
   - **Known quirk (2.15.4):** the Rendezvous window's automatic disengage when the target is in
     another SOI (`RendezvousAutopilotWindow.cs:26`) runs in `OnGUI`, so it's delayed like a
     click.
-- The Testing instance runs **2.15.4**. Anything patched must be checked against both until the
-  bridge drops 2.15.x support.
+- The Testing instance runs the dev build **2.16.0.0-2166** (the new UI); CKAN's release is
+  **2.15.4**. Anything patched must be checked against both until the bridge drops 2.15.x support.
