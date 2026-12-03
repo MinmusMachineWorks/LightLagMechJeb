@@ -203,8 +203,8 @@ A running program's parameter changes are **new delayed commands**, not free loc
    seam). Timed launch is still a gap.
 4. **Persistence (§8)**: basic mode-only payloads done ✅. Extend to setpoints as seams grow.
 5. **Signal-loss policy (§8)** — wire `DeactivateControl`.
-6. ~~Rendezvous, Docking~~ ✅ engage + disengage (generic `UserPool` seam). Still to do: Hoverslam,
-   Translatron, auto-staging. (Spinup needs nothing: only the PSG autopilot starts it.)
+6. ~~Rendezvous, Docking~~ ✅ engage + disengage (generic `UserPool` seam). ~~Hoverslam~~ ✅ engage +
+   disengage (`ComputerModule.set_Enabled`, 2.16+). Still to do: Translatron, auto-staging. (Spinup needs nothing: only the PSG autopilot starts it.)
 7. One-shot **B** actions (stage, PANIC, deploys).
 8. Setpoint-granularity seams (⚠️ thrust limits, rover waypoints, ascent/landing params).
 
@@ -212,6 +212,12 @@ A running program's parameter changes are **new delayed commands**, not free loc
 
 ## 10. Reference implementation gotchas
 
+- **Some new-UI windows set `Enabled` directly.** MechJeb 2.16's Hoverslam window engages and
+  disengages its autopilot with `Autopilot.Enabled = true/false`, not `Users.Add/Remove`, so the
+  `UserPool` seam never sees it. `HoverslamBridge` prefixes the shared `ComputerModule.set_Enabled`
+  and returns at once unless the instance is the Hoverslam autopilot (by type name, since CI's
+  MechJeb has no such type). Check how a window's button switches its autopilot before choosing a
+  seam.
 - **Command methods have internal callers.** `ExecuteOneNode/AllNodes`, `LandUntargeted` and
   `SmartASS.Engage` are also called by running autopilots (Rendezvous, Ascent, Hoverslam,
   Translatron PANIC, SmartASS `OnLoad`) and by kOS. A bare prefix delays those too. Start every

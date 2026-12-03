@@ -29,6 +29,7 @@ namespace LightLagMechJeb.Tests
             "MechJebModuleAscentBaseAutopilot",    // 2.15.x
             "MechJebModuleAscentClassicAutopilot", // dev
             "MechJebModulePSGAutopilot",           // dev
+            "MechJebModuleHoverslamAutopilot",     // 2.16+
             "MechJebModuleStagingController",
             "MechJebModuleThrustController",
         };

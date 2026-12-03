@@ -99,6 +99,7 @@ During a run the harness:
 | Docking AP: EndDocking / closing the window | The Bypass-wrapped stop paths act at once, from outside the physics step. |
 | Ascent AP: engage / disengage | Engage via `Users.Add(menu)`, disengage via `Remove` (2.15.x) and `Clear` (dev): each is delayed ≈3 s. The Ascent window may be open. |
 | Ascent AP: on-board stop / toggle action | A physics-step `Clear` acts at once. The "Ascent AP toggle" part action, clicked outside the physics step, is delayed both ways. |
+| Hoverslam AP: engage + disengage / on-board set | 30 frames of `Enabled = true` (the Engage button) send one command; engage and disengage each arrive after ≈3 s. Set from the physics step, both act at once. Skipped on MechJeb versions without Hoverslam. |
 | cancel: Rendezvous / SmartASS | After a queued command is cancelled (LightLag's Abort), the Rendezvous engage button works again, and SmartASS goes back to tracking the mode it holds (`docs/MECHJEB_COVERAGE.md` §5.4). |
 
 ## Not covered (still manual)

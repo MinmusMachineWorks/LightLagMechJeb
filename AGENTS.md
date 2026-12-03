@@ -61,6 +61,7 @@ src/SmartAssBridge.cs       seam: SmartASS Engage + UI highlight hold
 src/NodeExecutorBridge.cs   seam: ExecuteOneNode / ExecuteAllNodes / Abort
 src/LandingBridge.cs        seam: LandAtPositionTarget / LandUntargeted / StopLanding
 src/UserPoolBridge.cs       generic seam: UserPool.Add/Remove/Clear for allowlisted autopilots (Rendezvous, Docking, Ascent)
+src/HoverslamBridge.cs      seam: ComputerModule.set_Enabled for the Hoverslam autopilot (2.16+)
 docs/COMMAND_DELAY_PLAN.md  design + patterns + roadmap
 docs/MECHJEB_COVERAGE.md    coverage matrix: every MechJeb feature vs. LightLag delay, with status
 GameData/LightLagMechJeb/   packaging root (Plugins/ and .version are build outputs, gitignored)

@@ -56,6 +56,8 @@ namespace LightLagMechJeb.Tests
             new TestCase("Ascent AP: disengage (Remove, Clear) is delayed", AscentDisengageDelayed),
             new TestCase("Ascent AP: on-board stop is instant",     AscentInternalStopInstant),
             new TestCase("Ascent AP: toggle part action is delayed", AscentToggleActionDelayed),
+            new TestCase("Hoverslam AP: engage + disengage delayed", HoverslamEngageDisengageDelayed),
+            new TestCase("Hoverslam AP: on-board set is instant",  HoverslamInternalInstant),
             new TestCase("cancel: Rendezvous engage can be re-sent", CancelThenResend),
             new TestCase("cancel: SmartASS highlight keeps tracking", CancelSmartAssTracking),
         };
@@ -89,6 +91,7 @@ namespace LightLagMechJeb.Tests
             ("MuMech.MechJebModuleDockingGuidance:OnModuleDisabled", true),
             ("MuMech.MechJebModuleAscentMenu:AbortTimedLaunch", true),
             ("MuMech.MechJebModuleAscentSettings:DisableAscentModules", true),
+            ("MuMech.ComputerModule:set_Enabled", false),
             ("MuMech.MechJebModuleAscentBaseAutopilot:OnModuleDisabled", true),
             ("MuMech.MechJebModuleAscentClassicAutopilot:OnModuleDisabled", true),
             ("MuMech.MechJebModuleTranslatron:StopOtherAutopilots", true),
@@ -481,6 +484,53 @@ namespace LightLagMechJeb.Tests
             Check(ap.Enabled, "Add from a non-window user didn't engage at once");
             c.CheckLog("SCHED", mark, 0, "non-window user");
             yield break;
+        }
+
+        // ---- Hoverslam seam (2.16+) -----------------------------------------------
+
+        // By type name: the harness also builds against MechJeb versions without Hoverslam.
+        private static ComputerModule Hoverslam(Ctx c)
+        {
+            ComputerModule ap = c.Core.GetComputerModule("MechJebModuleHoverslamAutopilot");
+            if (ap == null) Skip("no Hoverslam autopilot in this MechJeb version");
+            return ap;
+        }
+
+        private static IEnumerator HoverslamEngageDisengageDelayed(Ctx c)
+        {
+            ComputerModule ap = Hoverslam(c);
+            Check(!ap.Enabled, "Hoverslam AP already engaged");
+
+            // The window's Engage button sets Enabled; a click repeated while one is queued is swallowed.
+            int mark = c.Mark();
+            double sent = UT;
+            yield return ClickEveryFrame(() => ap.Enabled, () => ap.Enabled = true);
+            c.CheckLog("SCHED Hoverslam AP engage", mark, 1, "30 frames of engage clicks");
+            Check(!ap.Enabled, "Hoverslam AP engaged before the command arrived");
+            yield return WaitUntil(() => ap.Enabled, "Hoverslam AP to engage");
+            CheckDelayed(sent, "Hoverslam engage");
+            c.CheckLog("EXEC MechJebModuleHoverslamAutopilot engage", mark, 1, "engage");
+
+            mark = c.Mark();
+            sent = UT;
+            ap.Enabled = false; // the Disengage button
+            c.CheckLog("SCHED Hoverslam AP disengage", mark, 1, "click");
+            Check(ap.Enabled, "Hoverslam AP disengaged before the command arrived");
+            yield return WaitUntil(() => !ap.Enabled, "Hoverslam AP to disengage");
+            CheckDelayed(sent, "Hoverslam disengage");
+            c.CheckLog("EXEC MechJebModuleHoverslamAutopilot disengage", mark, 1, "disengage");
+        }
+
+        private static IEnumerator HoverslamInternalInstant(Ctx c)
+        {
+            ComputerModule ap = Hoverslam(c);
+            int mark = c.Mark();
+            yield return Physics(() => ap.Enabled = true);  // on board (kOS, another autopilot)
+            Check(ap.Enabled, "on-board engage didn't engage the Hoverslam AP at once");
+            yield return Physics(() => ap.Enabled = false); // what the autopilot does at touchdown
+            Check(!ap.Enabled, "on-board disengage didn't disengage the Hoverslam AP at once");
+            c.CheckLog("SCHED", mark, 0, "on-board engage and disengage");
+            Check(c.QueuedCount == 0, "on-board set put a command in the delay queue");
         }
 
         // ---- UserPool seam: Docking --------------------------------------------

@@ -71,6 +71,12 @@ namespace LightLagMechJeb
             Patch(harmony, AccessTools.DeclaredMethod(typeof(MuMech.UserPool), "Clear", Type.EmptyTypes),
                   "MuMech.UserPool:Clear", prefix: H(typeof(UserPoolBridge), nameof(UserPoolBridge.ClearPrefix)));
 
+            // Hoverslam autopilot (2.16+): its window sets Enabled directly. The prefix on the shared
+            // ComputerModule.Enabled setter returns at once for every other module. Its internal
+            // stops are the touchdown (physics step) and Translatron PANIC (Users.Clear, in Bypass).
+            Patch(harmony, AccessTools.PropertySetter(typeof(MuMech.ComputerModule), "Enabled"),
+                  "MuMech.ComputerModule:set_Enabled", prefix: H(typeof(HoverslamBridge), nameof(HoverslamBridge.EnabledPrefix)));
+
             // Internal stop paths that can run outside the physics step: their Users.Clear/Remove,
             // Abort and StopLanding calls are on-board, never a player command.
             // Names differ between MechJeb versions; missing ones are logged and skipped.

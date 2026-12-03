@@ -28,6 +28,7 @@ the way an on-board autopilot would.
 | Rendezvous Autopilot | Engage, Disengage | The autopilot stopping itself (arrived, failed) |
 | Docking Autopilot | Engage, Disengage | The autopilot stopping itself (docked, target lost); closing the 2.15.x Docking window |
 | Ascent Autopilot | Engage, Disengage (window buttons and the "Ascent AP toggle" part action) | The autopilot stopping itself (circularised); Abort timed launch (dev); the timed-launch countdown itself |
+| Hoverslam Autopilot (MechJeb 2.16+) | Engage, Disengage; Stop in LightLag's Executing list | The autopilot stopping itself at touchdown; PANIC; "Show prediction" and "Map landing prediction" (information); its settings (touchdown speed, ignition lead, …), like the other autopilots' settings |
 
 A command that starts an autopilot (an attitude hold, a node burn, a landing, an engaged
 Rendezvous, Docking or Ascent AP) stays in the flight computer's **Executing** list after it

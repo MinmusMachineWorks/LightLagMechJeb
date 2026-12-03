@@ -124,7 +124,9 @@ stick input still takes over, but late.
 | Abort autoland | Throttle cut | `StopLanding()` (`:233`) | ✅ while landing (`StopLandingPrefix`); the touchdown stop is physics-step and runs locally. Not yet checked in game |
 | Landing target pick / coordinates / site | — | `Core.Target.*` | — |
 | Landing autopilot deploys chutes / stages / extends gear | PAW deploy, staging, gear AG | Internal (`LandingAutopilot.cs:477, 496`) | — (on-board automation) |
-| Hoverslam / suicide burn | Steering, throttle | `MechJebModuleHoverslamAutopilot.ToggleEnabled()` (`:17`, via info-item action `HoverslamAutopilot.ToggleEnabled`) | ⬜ |
+| Hoverslam / suicide burn (2.16+) | Steering, throttle | The Hoverslam window's Engage / Disengage set `MechJebModuleHoverslamAutopilot.Enabled`; seam: prefix on `ComputerModule.set_Enabled`, matched by type name (`HoverslamBridge`) | ✅ engage + disengage, and Stop in LightLag's Executing list. Touchdown stop (physics step) and PANIC (`Users.Clear`, Bypass) run locally |
+| Hoverslam prediction, map landing marker | — | `MechJebModuleHoverslamSimulation` (`Users`, `MapLandingPrediction`) | — (information) |
+| Hoverslam settings (touchdown speed, ignition lead, hold upright, autostage, PWM, auto-warp) | — | field edits | ⚠️ setpoint. Only matters while engaged |
 | Hoverslam engaging SmartASS | — | Internal `Core.SmartASS.Engage()` (`Hoverslam:233`) | — runs locally (fixed, §5.1) |
 
 ### 3.7 Rendezvous / docking
@@ -177,10 +179,10 @@ stick input still takes over, but late.
 
 | Bucket | Count | Items |
 |---|---|---|
-| ✅ Delayed | 4 seams | SmartASS `Engage`; NodeExecutor `ExecuteOneNode/AllNodes`, `Abort`; Landing `LandAtPositionTarget/LandUntargeted`, `StopLanding`; each started autopilot's Stop in LightLag's Executing list; generic `UserPool.Add/Remove/Clear` (Rendezvous AP, Docking AP, Ascent AP, engage **and** disengage) |
+| ✅ Delayed | 5 seams | SmartASS `Engage`; NodeExecutor `ExecuteOneNode/AllNodes`, `Abort`; Landing `LandAtPositionTarget/LandUntargeted`, `StopLanding`; each started autopilot's Stop in LightLag's Executing list; generic `UserPool.Add/Remove/Clear` (Rendezvous AP, Docking AP, Ascent AP, engage **and** disengage); `ComputerModule.set_Enabled` for the Hoverslam AP (engage and disengage) |
 | 🐞 Wrongly delayed | 0 | (§5.1–5.3 fixed; the §5.4 cancel bug is fixed too) |
-| ⬜ Clean gaps | ~11 | Timed launch, Hoverslam, Translatron mode + PANIC, SmartRCS, RCS balancer, Autostage + Autostage-once, Rover drive/stop, auto-deploy toggles, extend/retract all |
-| ⚠️ Needs design | — | Setpoint field writes (thrust limiters, Translatron speed, rover, ascent/docking settings); menu `Enabled` checkbox |
+| ⬜ Clean gaps | ~10 | Timed launch, Translatron mode + PANIC, SmartRCS, RCS balancer, Autostage + Autostage-once, Rover drive/stop, auto-deploy toggles, extend/retract all |
+| ⚠️ Needs design | — | Setpoint field writes (thrust limiters, Translatron speed, rover, ascent/docking/hoverslam settings); menu `Enabled` checkbox |
 | — Not delayed by design | — | Node planning/editing, warp, targeting, info/predictions/settings, on-board automation MechJeb runs after a command |
 
 ---
